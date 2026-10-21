@@ -11,6 +11,7 @@ internal extension AppDelegate {
         }
         menu.addItem(NSMenuItem(title: LocalizedStrings.Menu.record, action: #selector(toggleRecordWindow), keyEquivalent: ""))
         menu.addItem(NSMenuItem(title: "Transcribe Audio File...", action: #selector(transcribeAudioFile), keyEquivalent: ""))
+        menu.addItem(makeSpeechModelMenuItem())
         menu.addItem(NSMenuItem.separator())
         menu.addItem(NSMenuItem(title: "History...", action: #selector(showDashboard), keyEquivalent: ""))
         menu.addItem(NSMenuItem(title: "Settings...", action: #selector(showSettings), keyEquivalent: ","))
@@ -18,6 +19,35 @@ internal extension AppDelegate {
         menu.addItem(NSMenuItem.separator())
         menu.addItem(NSMenuItem(title: LocalizedStrings.Menu.quit, action: #selector(NSApplication.terminate(_:)), keyEquivalent: ""))
         return menu
+    }
+
+    private func makeSpeechModelMenuItem() -> NSMenuItem {
+        let selected = ParakeetModel.selected()
+        let item = NSMenuItem(title: "Speech Model: \(selected.displayName)", action: nil, keyEquivalent: "")
+        let submenu = NSMenu()
+        let service = ParakeetService()
+
+        for model in ParakeetModel.allCases {
+            let ready = service.isModelCached(for: model)
+            let candidate = NSMenuItem(title: model.displayName, action: #selector(selectSpeechModel(_:)), keyEquivalent: "")
+            candidate.target = self
+            candidate.representedObject = model.rawValue
+            candidate.state = model == selected ? .on : .off
+            candidate.isEnabled = ready
+            candidate.toolTip = ready ? model.detail : "\(model.detail) Model files not found."
+            submenu.addItem(candidate)
+        }
+
+        item.submenu = submenu
+        return item
+    }
+
+    @MainActor @objc func selectSpeechModel(_ sender: NSMenuItem) {
+        guard let raw = sender.representedObject as? String,
+              let model = ParakeetModel(rawValue: raw) else { return }
+        UserDefaults.standard.set(raw, forKey: AppDefaults.Keys.selectedParakeetModel)
+        Logger.app.info("Speech model selected: \(model.displayName, privacy: .public)")
+        statusItem?.menu = makeStatusMenu()
     }
 
     @MainActor @objc func showDashboard() {
