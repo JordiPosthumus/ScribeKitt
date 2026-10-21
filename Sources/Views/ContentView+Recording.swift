@@ -67,7 +67,7 @@ internal extension ContentView {
                         text: text,
                         provider: .parakeet,
                         duration: duration,
-                        modelUsed: ParakeetModel.v2English.rawValue
+                        modelUsed: parakeetService.selectedModel.rawValue
                     )
                     await DataManager.shared.saveTranscriptionQuietly(record)
                 }

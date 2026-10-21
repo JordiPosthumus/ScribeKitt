@@ -26,7 +26,7 @@ internal enum ParakeetError: Error, LocalizedError, Equatable {
         case .processTimedOut(let timeout):
             return "Transcription timed out after \(timeout) seconds\n\nTry with a shorter audio file or check system resources"
         case .modelNotReady:
-            return "The local speech model is not ready. Choose Prepare ScribeKitt from the menu bar to finish the one-time setup."
+            return "The selected speech model isn’t ready. Choose a different model in Settings, or prepare the model files and try again."
         }
     }
 }
@@ -41,13 +41,22 @@ internal class ParakeetService {
     private let logger = Logger(subsystem: "com.audiowhisper.app", category: "ParakeetService")
     private let daemon = MLDaemonManager.shared
     private let cacheRoot: URL
+    private let defaults: UserDefaults
 
-    init(cacheRoot: URL = FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent(".cache/huggingface/hub")) {
+    init(
+        cacheRoot: URL = FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent(".cache/huggingface/hub"),
+        defaults: UserDefaults = .standard
+    ) {
         self.cacheRoot = cacheRoot
+        self.defaults = defaults
+    }
+
+    internal var selectedModel: ParakeetModel {
+        ParakeetModel.selected(in: defaults)
     }
 
     func transcribe(audioFileURL: URL, pythonPath _: String? = nil) async throws -> String {
-        // Step 0: Do not download here; just verify model cache exists
+        // Step 0: Do not download here; just verify the selected model exists.
         guard isModelCached() else {
             throw ParakeetError.modelNotReady
         }
@@ -64,12 +73,20 @@ internal class ParakeetService {
     }
 
     private var selectedRepo: String {
-        ParakeetModel.v2English.rawValue
+        let model = selectedModel
+        return model.isBark ? ModelPaths.directory(for: model, defaults: defaults).path : model.rawValue
     }
 
     internal func isModelCached() -> Bool {
-        let repo = selectedRepo
-        let escaped = repo.replacingOccurrences(of: "/", with: "--")
+        isModelCached(for: selectedModel)
+    }
+
+    internal func isModelCached(for model: ParakeetModel) -> Bool {
+        if model.isBark {
+            return ModelPaths.isPrepared(model, defaults: defaults)
+        }
+
+        let escaped = model.rawValue.replacingOccurrences(of: "/", with: "--")
         let base = cacheRoot.appendingPathComponent("models--\(escaped)")
         var isDir: ObjCBool = false
         guard FileManager.default.fileExists(atPath: base.path, isDirectory: &isDir), isDir.boolValue else { return false }
@@ -107,7 +124,9 @@ internal class ParakeetService {
     
     private func transcribeWithRawPCM(pcmDataURL: URL) async throws -> String {
         do {
-            let text = try await daemon.transcribe(repo: selectedRepo, pcmPath: pcmDataURL.path)
+            // Resolve once so the final pass cannot switch models mid-request.
+            let repo = selectedRepo
+            let text = try await daemon.transcribe(repo: repo, pcmPath: pcmDataURL.path)
             logger.info("Parakeet transcription successful")
             return text
         } catch {

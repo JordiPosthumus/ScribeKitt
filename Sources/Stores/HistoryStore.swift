@@ -5,11 +5,23 @@ import SQLite3
 /// Only inspect the legacy database through a read-only SQLite connection: opening
 /// an unrelated store with ModelContainer can migrate away its existing schema.
 internal enum HistoryStore {
-    static func prepareURL(applicationSupport: URL? = nil) throws -> URL {
+    /// Test-build override. Normal installs never set this, so history stays in
+    /// the established shared Application Support location.
+    static let supportRootOverrideKey = "ScribeKittSupportRoot"
+
+    static func prepareURL(applicationSupport: URL? = nil, defaults: UserDefaults = .standard) throws -> URL {
         let files = FileManager.default
-        let support = try applicationSupport ?? files.url(
-            for: .applicationSupportDirectory, in: .userDomainMask,
-            appropriateFor: nil, create: true)
+        let support: URL
+        if let applicationSupport {
+            support = applicationSupport
+        } else if let override = defaults.string(forKey: supportRootOverrideKey), !override.isEmpty {
+            support = URL(fileURLWithPath: override, isDirectory: true)
+            try files.createDirectory(at: support, withIntermediateDirectories: true)
+        } else {
+            support = try files.url(
+                for: .applicationSupportDirectory, in: .userDomainMask,
+                appropriateFor: nil, create: true)
+        }
         // Stable across display-name changes, like the runtime and preferences.
         let directory = support.appendingPathComponent("AudioWhisper", isDirectory: true)
         try files.createDirectory(at: directory, withIntermediateDirectories: true)

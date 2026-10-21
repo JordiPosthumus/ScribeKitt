@@ -13,6 +13,15 @@ internal struct DashboardPreferencesView: View {
     @AppStorage("playCompletionSound") private var playCompletionSound = true
     @AppStorage("transcriptionHistoryEnabled") private var transcriptionHistoryEnabled = true
     @AppStorage("transcriptionRetentionPeriod") private var transcriptionRetentionPeriodRaw = RetentionPeriod.forever.rawValue
+    @AppStorage(AppDefaults.Keys.selectedParakeetModel) private var selectedModelRaw = ParakeetModel.v2English.rawValue
+
+    private var selectedModel: ParakeetModel {
+        ParakeetModel(rawValue: selectedModelRaw) ?? AppDefaults.defaultParakeetModel
+    }
+
+    private var selectedModelReady: Bool {
+        ParakeetService().isModelCached(for: selectedModel)
+    }
 
 
 
@@ -75,6 +84,38 @@ internal struct DashboardPreferencesView: View {
                     }
                 }
 
+            }
+
+            Section {
+                Picker("Model", selection: $selectedModelRaw) {
+                    ForEach(ParakeetModel.allCases, id: \.rawValue) { model in
+                        Text(model.displayName).tag(model.rawValue)
+                    }
+                }
+                .pickerStyle(.menu)
+
+                LabeledContent("Status") {
+                    HStack(spacing: 6) {
+                        Circle()
+                            .fill(selectedModelReady ? Color.green : Color.orange)
+                            .frame(width: 7, height: 7)
+                        Text(selectedModelReady ? "Ready" : "Model files not found")
+                            .font(.caption)
+                            .foregroundStyle(.secondary)
+                    }
+                }
+
+                Text(selectedModel.detail)
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+
+                Text("Applies to your next recording. Live preview uses the same model.")
+                    .font(.caption2)
+                    .foregroundStyle(.tertiary)
+            } header: {
+                Text("Speech Model")
+            } footer: {
+                Text("Bark models run entirely on this Mac. Clean removes filler words; the other Bark variants keep every word.")
             }
 
             Section {

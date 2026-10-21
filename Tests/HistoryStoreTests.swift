@@ -104,4 +104,18 @@ final class HistoryStoreTests: XCTestCase {
         let reopened = ModelContext(try container(copy))
         XCTAssertEqual(try reopened.fetchCount(FetchDescriptor<TranscriptionRecord>()), 214)
     }
+
+    func testSupportRootOverrideKeepsTestHistoryOutOfTheSharedLocation() throws {
+        let root = try temporaryRoot()
+        let name = "ScribeKitt.HistoryStoreTests.\(UUID())"
+        let defaults = UserDefaults(suiteName: name)!
+        defer { defaults.removePersistentDomain(forName: name) }
+        defaults.set(root.path, forKey: HistoryStore.supportRootOverrideKey)
+
+        let url = try HistoryStore.prepareURL(defaults: defaults)
+        XCTAssertEqual(url, root.appendingPathComponent("AudioWhisper/history.store"))
+        XCTAssertTrue(FileManager.default.fileExists(
+            atPath: url.deletingLastPathComponent().path),
+            "The isolated support directory should be created")
+    }
 }

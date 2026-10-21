@@ -44,9 +44,10 @@ internal struct TranscriptionRecordRow: View {
                                 }
                                 
                                 if let modelUsed = record.modelUsed {
-                                    Text(modelUsed)
+                                    Text(ParakeetModel.displayName(forStoredValue: modelUsed))
                                         .font(.caption2)
                                         .foregroundStyle(.secondary)
+                                        .help(modelUsed)
                                 }
                             }
                             

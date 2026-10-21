@@ -138,3 +138,9 @@ SpeedyWhisper.iconset/
 ScribeKitt.app/
 ScribeKitt.zip
 ScribeKitt.iconset/
+
+# Optional Bark model test artifacts (large, machine-specific)
+.bark-models/
+ScribeKitt-BarkTest.app/
+ScribeKitt-BarkTest.zip
+.bark-test-support/

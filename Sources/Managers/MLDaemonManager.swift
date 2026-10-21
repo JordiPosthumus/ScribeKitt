@@ -108,8 +108,9 @@ internal actor MLDaemonManager {
 
     func startPreview(sessionID: UUID) async throws {
         struct Result: Decodable { let success: Bool }
+        let repo = ParakeetModel.selected().repoPath
         let result: Result = try await sendRequest(method: "preview_start", params: [
-            "session_id": sessionID.uuidString, "repo": ParakeetModel.v2English.rawValue
+            "session_id": sessionID.uuidString, "repo": repo
         ])
         guard result.success else { throw MLDaemonError.remoteError("Preview could not start") }
     }
