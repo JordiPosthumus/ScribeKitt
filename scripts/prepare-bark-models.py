@@ -92,28 +92,24 @@ def convert_bark(repo: str, revision: str, output: str, work: str) -> None:
 
 
 def convert_safetensors(repo: str, revision: str, output: str, work: str) -> None:
+    import mlx.core as mx
     import numpy as np
-    from safetensors.numpy import save_file
 
     names_path = fetch(repo, revision, "bark_mlx.py", os.path.join(work, "bark_mlx.py"))
     weights_path = fetch(repo, revision, "model.safetensors", os.path.join(work, "model.safetensors"))
     config_path = fetch(repo, revision, "mlx/config.json", os.path.join(work, "config.json"))
     bark_mlx = load_module(names_path, "bark_mlx")
 
-    try:
-        import mlx.core as mx
-        print("loading bfloat16 weights via MLX", flush=True)
-        raw = mx.load(weights_path)
-        state_dict = {k: np.asarray(v.astype(mx.float32)) for k, v in raw.items()}
-    except ImportError:
-        from safetensors.numpy import load_file
-        print("loading safetensors via NumPy (non-bfloat16 only)", flush=True)
-        state_dict = load_file(weights_path)
-
-    weights = {k: np.asarray(v, np.float16) for k, v in bark_mlx.to_mlx_names(state_dict).items()}
+    print("loading bfloat16 weights via MLX", flush=True)
+    raw = mx.load(weights_path)
+    state_dict = {k: np.asarray(v.astype(mx.float32)) for k, v in raw.items()}
+    converted = bark_mlx.to_mlx_names(state_dict)
+    # The Pro source is full-precision bfloat16. bf16 -> fp32 -> bf16 is
+    # lossless, so keep bf16 rather than rounding down to fp16.
+    weights = {k: mx.array(np.asarray(v)).astype(mx.bfloat16) for k, v in converted.items()}
     shutil.copy(config_path, os.path.join(output, "config.json"))
-    save_file(weights, os.path.join(output, "model.safetensors"))
-    print(f"wrote {len(weights)} tensors to {output}", flush=True)
+    mx.save_safetensors(os.path.join(output, "model.safetensors"), weights)
+    print(f"wrote {len(weights)} bf16 tensors to {output}", flush=True)
 
 
 def main() -> int:

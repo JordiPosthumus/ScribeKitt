@@ -15,7 +15,7 @@ are about 1.2 GB each; source downloads are 155–1196 MB.
 | Bark 3.0 Clean | `ConwayResearch/Underdog-Bark-3.0-Clean` | `6d34ed86` | 171 MB `.bark` | Removes fillers and false starts; punctuates and capitalises. |
 | Bark 3.0 | `ConwayResearch/Underdog-Bark-3.0` | `85db2ad1` | 155 MB `.bark` | Verbatim; kept fillers. Lowercase/unpunctuated on the synthetic sample. |
 | Bark 3.0 Plus | `ConwayResearch/Underdog-Bark-3.0-Plus` | `d4fab2f8` | 171 MB `.bark` | Verbatim; same output as Bark 3.0 on the sample. |
-| Bark 3.0 Pro | `ConwayResearch/Underdog-Bark-3.0-Pro` | `4b5c51e0` | 1196 MB safetensors | Verbatim; full precision. Hugging Face only. |
+| Bark 3.0 Pro | `ConwayResearch/Underdog-Bark-3.0-Pro` | `4b5c51e0` | 1196 MB bf16 safetensors | Verbatim; full precision. Hugging Face only. |
 
 Bark 3.0 is built on NVIDIA `parakeet-tdt-0.6b-v3` and Moondream
 `parakeet-ultra`, both CC-BY 4.0. See `CREDITS.md`.
@@ -93,6 +93,32 @@ Test:
 
 The model picker applies to the next recording; the live preview uses the same
 selected model. Missing model folders are reported as "Model files not found".
+
+## Strongest model and measured footprint
+
+Bark 3.0 Pro has the best published accuracy of the family: **4.29% average word
+error rate** across the Open ASR Leaderboard's seven English sets, and 7.16% on
+AMI meetings, versus 4.76%/7.76% for Plus and 4.94%/7.82% for Bark 3.0. Clean's
+5.83% is not directly comparable because it intentionally drops filler words
+(4.08% when scored against cleaned references).
+
+Pro is stored as bfloat16, matching the full-precision source exactly.
+
+Measured on this Mac with the same 5.5 s clip:
+
+| Runtime metric | Parakeet v2 (current default) | Bark 3.0 Pro |
+| --- | --- | --- |
+| On-disk model | 2.3 GB | 1.2 GB |
+| Peak RSS (load + decode) | 2.00 GB | 1.45 GB |
+| Model load | 0.61 s | 0.53 s |
+| Warm decode, 5.5 s audio | 0.066 s | 0.070 s |
+
+The two models share the same 0.6B Parakeet-TDT architecture (24-layer Conformer,
+1024-d model, encoder/decoder/joint dimensions identical), so compute cost is
+effectively the same. Pro's *download* is larger than the compressed `.bark`
+variants (1196 MB versus 155–171 MB), but its final on-disk and memory footprint
+is smaller than the installed Parakeet v2's, not larger. Against the Parakeet
+TDT v3 figures on Underdog's page (2508 MB), Pro is roughly half the size.
 
 ## Verification performed
 
