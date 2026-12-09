@@ -120,7 +120,7 @@ internal class AppSetupHelper {
             
             for file in files {
                 let name = file.lastPathComponent
-                let isRecording = name.hasPrefix("recording_") && file.pathExtension == "m4a"
+                let isRecording = name.hasPrefix("recording_") && (file.pathExtension == "m4a" || file.pathExtension == "wav")
                 let isRawPCM = name.hasPrefix("audio_pcm_") && file.pathExtension == "raw"
                 guard isRecording || isRawPCM else { continue }
                 do {

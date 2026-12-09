@@ -22,7 +22,7 @@ import time
 from urllib.parse import urlsplit
 import uuid
 
-from .loader import MODEL_CACHE
+from .loader import get_resident_model
 from .parakeet import DEFAULT_PARAKEET_REPO, transcribe_samples
 from .stt_audio import SAMPLE_RATE, AudioError, audio_chunks, decode_audio, join_text
 
@@ -69,7 +69,7 @@ def _log(message: str) -> None:
 
 
 def resident_model():
-    return MODEL_CACHE.get(("parakeet", DEFAULT_PARAKEET_REPO))
+    return get_resident_model(DEFAULT_PARAKEET_REPO)
 
 
 def token_file(path):

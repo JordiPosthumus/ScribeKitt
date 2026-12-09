@@ -16,6 +16,18 @@ internal struct ContentView: View {
     @State var errorMessage = ""
     @State var showSuccess = false
     @State var finalText: String?
+    @State var originalFinalText = ""
+    @State var editableTranscript = ""
+    @State var isEditingTranscript = false
+    @State var isCardHovered = false
+    @State var dismissDuration: TimeInterval = 0
+    @State var dismissStartedAt: Date?
+    @State var remainingDismissDuration: TimeInterval = 0
+    @State var lastSavedRecordID: UUID?
+    @State var lastCompletedDuration: TimeInterval?
+    @State var lastDictionaryHitCount = 0
+    @State var dictionarySuggestion: DictionarySuggestion?
+    @State var dictionarySavedBanner: String?
     @State var transcriptAvailableSize = TranscriptPresentation.defaultAvailableSize
     @State var transcriptPasteboardChangeCount: Int?
     @State var transcriptWasPasted = false
@@ -26,6 +38,7 @@ internal struct ContentView: View {
     @State var processingTask: Task<Void, Never>?
     @State var transcriptionProgressObserver: NSObjectProtocol?
     @State var spaceKeyObserver: NSObjectProtocol?
+    @State var stopRecordingObserver: NSObjectProtocol?
     @State var escapeKeyObserver: NSObjectProtocol?
     @State var recordingFailedObserver: NSObjectProtocol?
     @State var windowFocusObserver: NSObjectProtocol?
@@ -53,18 +66,43 @@ internal struct ContentView: View {
             audioLevel: audioRecorder.audioLevel,
             recordingStartedAt: audioRecorder.currentSessionStart,
             waveformSamples: audioRecorder.audioLevelHistory,
+            meterState: audioRecorder.meterState,
+            modelDisplayName: parakeetService.selectedModel.displayName,
+            lastDuration: lastCompletedDuration ?? audioRecorder.lastRecordingDuration,
+            dictionaryHitCount: lastDictionaryHitCount,
             stableText: streamingPreview.stableText,
             draftText: streamingPreview.draftText,
             streaming: streamingPreview.isEnabledForSession,
             preparingPreview: streamingPreview.isPreparing,
             previewProblem: streamingPreview.problem,
             finalText: finalText,
+            isEditing: isEditingTranscript,
+            editableText: Binding(
+                get: { editableTranscript },
+                set: { newValue in
+                    editableTranscript = newValue
+                    refreshDictionarySuggestion()
+                    updateRecordingWindowSize()
+                }
+            ),
+            dictionarySuggestion: dictionarySuggestion,
+            dictionarySavedBanner: dictionarySavedBanner,
+            dismissStartedAt: dismissStartedAt,
+            dismissTotalDuration: dismissDuration,
+            dismissRemainingDuration: remainingDismissDuration,
+            isHovered: isCardHovered,
             availableSize: transcriptAvailableSize,
             onPrimaryAction: {
                 if audioRecorder.isRecording { stopAndProcess() }
                 else if !isProcessing { startRecording() }
             },
-            onDismiss: dismissRecorder
+            onDismiss: dismissRecorder,
+            onBeginEdit: beginInlineEdit,
+            onCommitEdit: commitInlineEdit,
+            onCancelEdit: cancelInlineEdit,
+            onAcceptDictionarySuggestion: acceptDictionarySuggestion,
+            onRecopy: recopyCurrentTranscript,
+            onHoverChanged: handleHoverChanged
         )
         .sheet(isPresented: $permissionManager.showEducationalModal) {
             PermissionEducationModal(

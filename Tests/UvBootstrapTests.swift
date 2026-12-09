@@ -115,6 +115,39 @@ final class UvBootstrapTests: XCTestCase {
         XCTAssertTrue(invocations.contains(where: { $0.contains("sync") }))
     }
 
+    func testResolvePythonFastSkipsUvSyncWhenStampMatches() throws {
+        let logURL = tempHome.appendingPathComponent("uv_fast_invocations.log")
+        _ = try writeUvStub(version: "0.8.6", logFile: logURL)
+
+        let project = try UvBootstrap.projectDir()
+        // Pre-seed minimal venv layout (PATH excludes /bin so stub cannot run mkdir/chmod).
+        let pythonBin = project.appendingPathComponent(".venv/bin", isDirectory: true)
+        try FileManager.default.createDirectory(at: pythonBin, withIntermediateDirectories: true)
+        let pythonFile = pythonBin.appendingPathComponent("python3")
+        try "#!/bin/bash\necho python\n".write(to: pythonFile, atomically: true, encoding: .utf8)
+        try FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: pythonFile.path)
+
+        let pyprojectURL = project.appendingPathComponent("pyproject.toml")
+        try "[project]\nname = \"test\"\n".write(to: pyprojectURL, atomically: true, encoding: .utf8)
+
+        // First run syncs and writes the SHA-256 stamp
+        let firstPython = try UvBootstrap.ensureVenv(userPython: nil)
+        XCTAssertTrue(FileManager.default.isExecutableFile(atPath: firstPython.path))
+        let countAfterSync = try String(contentsOf: logURL).split(separator: "\n").count
+
+        // Fast path reuses the synced venv with zero uv subprocesses
+        let fastPython = try UvBootstrap.resolvePythonFast(userPython: nil)
+        XCTAssertEqual(fastPython, firstPython)
+        let countAfterFast = try String(contentsOf: logURL).split(separator: "\n").count
+        XCTAssertEqual(countAfterFast, countAfterSync, "resolvePythonFast should not invoke uv when up to date")
+
+        // Changing pyproject.toml invalidates the stamp and triggers sync again
+        try "[project]\nname = \"test-v2\"\n".write(to: pyprojectURL, atomically: true, encoding: .utf8)
+        _ = try UvBootstrap.resolvePythonFast(userPython: nil)
+        let countAfterChange = try String(contentsOf: logURL).split(separator: "\n").count
+        XCTAssertGreaterThan(countAfterChange, countAfterFast, "resolvePythonFast must re-sync when pyproject.toml changes")
+    }
+
     // MARK: - Helpers
 
     private func whichUVPath() -> String? {

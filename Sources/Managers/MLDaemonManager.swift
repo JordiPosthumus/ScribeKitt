@@ -428,7 +428,7 @@ internal actor MLDaemonManager {
 
     private func resolvedPython() throws -> URL {
         if let pythonExecutable { return pythonExecutable }
-        let url = try UvBootstrap.ensureVenv(userPython: nil)
+        let url = try UvBootstrap.resolvePythonFast(userPython: nil)
         pythonExecutable = url
         return url
     }

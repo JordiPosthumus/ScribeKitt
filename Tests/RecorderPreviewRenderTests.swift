@@ -64,8 +64,33 @@ final class RecorderPreviewRenderTests: XCTestCase {
         try render(processing, to: directory.appendingPathComponent("processing.png"), size: TranscriptPresentation.size(finalText: nil, live: true))
         let text = "Let’s keep dictation simple, and make every word count."
         let complete = FloatingRecorderView(status: .success, audioLevel: 0, recordingStartedAt: nil,
-            finalText: text, onPrimaryAction: {}, onDismiss: {})
+            modelDisplayName: "Bark 3.0 Pro", lastDuration: 6.0, dictionaryHitCount: 1,
+            finalText: text, dismissTotalDuration: 3.0, dismissRemainingDuration: 2.1,
+            onPrimaryAction: {}, onDismiss: {}, onBeginEdit: {}, onRecopy: {})
         try render(complete, to: directory.appendingPathComponent("complete.png"), size: TranscriptPresentation.size(finalText: text, live: false))
+
+        var editingBuffer = "Hey, I am dictating this straight into ScribeKitt right now."
+        let editingView = FloatingRecorderView(
+            status: .success,
+            audioLevel: 0,
+            recordingStartedAt: nil,
+            modelDisplayName: "Bark 3.0 Pro",
+            lastDuration: 8.0,
+            finalText: editingBuffer,
+            isEditing: true,
+            editableText: Binding(get: { editingBuffer }, set: { editingBuffer = $0 }),
+            dictionarySuggestion: DictionarySuggestion(heardAs: "Scribe Kit", replaceWith: "ScribeKitt"),
+            onPrimaryAction: {},
+            onDismiss: {},
+            onCommitEdit: {},
+            onCancelEdit: {},
+            onAcceptDictionarySuggestion: {}
+        )
+        try render(
+            editingView,
+            to: directory.appendingPathComponent("editing.png"),
+            size: TranscriptPresentation.size(finalText: editingBuffer, live: false, editing: true)
+        )
         let longText = String(repeating: "A beautiful, quiet space for your words. Speak naturally and let the final pass bring everything together. ", count: 6)
         try render(FloatingRecorderView(status: .success, audioLevel: 0, recordingStartedAt: nil, finalText: longText, onPrimaryAction: {}, onDismiss: {}),
                    to: directory.appendingPathComponent("complete-long.png"), size: TranscriptPresentation.size(finalText: longText, live: false))

@@ -69,6 +69,7 @@ internal protocol DataManagerProtocol {
     
     func initialize() throws
     func saveTranscription(_ record: TranscriptionRecord) async throws
+    func updateTranscriptionText(id: UUID, text: String) async throws
     func fetchAllRecords() async throws -> [TranscriptionRecord]
     func fetchRecords(matching searchQuery: String) async throws -> [TranscriptionRecord]
     func fetchRecords(matching searchQuery: String, limit: Int?, offset: Int?) async throws -> [TranscriptionRecord]
@@ -87,6 +88,8 @@ internal extension DataManagerProtocol {
     func deleteRecords(_ records: [TranscriptionRecord]) async throws {
         for record in records { try await deleteRecord(record) }
     }
+
+    func updateTranscriptionText(id: UUID, text: String) async throws {}
 }
 
 @MainActor
@@ -174,6 +177,27 @@ internal final class DataManager: DataManagerProtocol {
             
         } catch {
             Logger.dataManager.error("Failed to save transcription record: \(error.localizedDescription)")
+            throw DataManagerError.saveFailed(error)
+        }
+    }
+
+    func updateTranscriptionText(id: UUID, text: String) async throws {
+        guard let container = modelContainer else {
+            throw DataManagerError.modelContainerUnavailable
+        }
+        do {
+            let context = ModelContext(container)
+            let targetID = id
+            let descriptor = FetchDescriptor<TranscriptionRecord>(
+                predicate: #Predicate<TranscriptionRecord> { $0.id == targetID }
+            )
+            if let existing = try context.fetch(descriptor).first {
+                existing.text = text
+                try context.save()
+                Logger.dataManager.info("Updated transcription record with ID: \(id)")
+            }
+        } catch {
+            Logger.dataManager.error("Failed to update transcription record: \(error.localizedDescription)")
             throw DataManagerError.saveFailed(error)
         }
     }
@@ -392,6 +416,12 @@ internal final class MockDataManager: DataManagerProtocol {
         records.append(record)
         
         Logger.dataManager.info("Mock saved transcription record with ID: \(record.id)")
+    }
+
+    func updateTranscriptionText(id: UUID, text: String) async throws {
+        if let record = records.first(where: { $0.id == id }) {
+            record.text = text
+        }
     }
     
     func fetchAllRecords() async throws -> [TranscriptionRecord] {

@@ -22,8 +22,12 @@ internal class AudioRecorder: NSObject, ObservableObject {
     @Published var audioLevel: Float = 0.0
     @Published private(set) var audioLevelHistory = Array(repeating: Float(0), count: 48)
     @Published var hasPermission = false
+    let meterState = AudioMeterState()
     let streamingPreview = StreamingPreviewCoordinator()
-    
+
+    private let usesUnifiedCapture: Bool
+    private let unifiedCapture = UnifiedAudioCapture()
+    private var isUnifiedCaptureActive = false
     private var audioRecorder: AVAudioRecorder?
     private var recordingURL: URL?
     private var levelUpdateTimer: Timer?
@@ -32,8 +36,9 @@ internal class AudioRecorder: NSObject, ObservableObject {
     private let dateProvider: () -> Date
     private(set) var currentSessionStart: Date?
     private(set) var lastRecordingDuration: TimeInterval?
-    
+
     override init() {
+        self.usesUnifiedCapture = !AppEnvironment.isRunningTests
         self.volumeManager = MicrophoneVolumeManager.shared
         self.recorderFactory = { url, settings in try AVAudioRecorder(url: url, settings: settings) }
         self.dateProvider = { Date() }
@@ -47,6 +52,7 @@ internal class AudioRecorder: NSObject, ObservableObject {
         recorderFactory: @escaping (URL, [String: Any]) throws -> AVAudioRecorder,
         dateProvider: @escaping () -> Date = { Date() }
     ) {
+        self.usesUnifiedCapture = false
         self.volumeManager = volumeManager
         self.recorderFactory = recorderFactory
         self.dateProvider = dateProvider
@@ -103,21 +109,61 @@ internal class AudioRecorder: NSObject, ObservableObject {
         }
         
         // Prevent re-entrancy - if already recording, return false
-        guard audioRecorder == nil else {
+        guard audioRecorder == nil, !isUnifiedCaptureActive else {
             return false
         }
-        
+
         // Boost microphone volume if enabled
         if UserDefaults.standard.autoBoostMicrophoneVolume {
             Task {
                 await volumeManager.boostMicrophoneVolume()
             }
         }
-        
+
         let tempPath = FileManager.default.temporaryDirectory
         let timestamp = dateProvider().timeIntervalSince1970
+
+        // Single-capture 16 kHz Float32 WAV path: feeds final transcription, live preview,
+        // and the 3-band KITT spectral visualizer from one AVAudioEngine tap.
+        if usesUnifiedCapture {
+            let wavURL = tempPath.appendingPathComponent("recording_\(timestamp).wav")
+            let streamingOn = AppDefaults.streamingEnabled()
+            let previewID = streamingPreview.start(enabled: streamingOn, externalFeed: true)
+            let previewCoordinator = streamingPreview
+            let onPreviewPCM: (@Sendable (Data) -> Void)? = previewID.map { id in
+                { @Sendable [weak previewCoordinator] data in
+                    Task { @MainActor in previewCoordinator?.feedExternalPCM(data, sessionID: id) }
+                }
+            }
+            let meter = meterState
+            do {
+                try unifiedCapture.start(
+                    outputURL: wavURL,
+                    onPreviewPCM: onPreviewPCM,
+                    onMeter: { @Sendable [weak meter] snapshot in
+                        Task { @MainActor in meter?.update(snapshot) }
+                    },
+                    onPreviewFailure: { @Sendable [weak previewCoordinator] in
+                        guard let previewID else { return }
+                        Task { @MainActor in
+                            previewCoordinator?.failExternal(sessionID: previewID, reason: "Audio preview unavailable")
+                        }
+                    }
+                )
+                recordingURL = wavURL
+                isUnifiedCaptureActive = true
+                currentSessionStart = dateProvider()
+                lastRecordingDuration = nil
+                self.isRecording = true
+                return true
+            } catch {
+                Logger.audioRecorder.warning("Unified capture unavailable, falling back to AVAudioRecorder: \(error.localizedDescription)")
+                streamingPreview.stop()
+                try? FileManager.default.removeItem(at: wavURL)
+            }
+        }
+
         let audioFilename = tempPath.appendingPathComponent("recording_\(timestamp).m4a")
-        
         recordingURL = audioFilename
         
         let settings: [String: Any] = [
@@ -172,21 +218,27 @@ internal class AudioRecorder: NSObject, ObservableObject {
         lastRecordingDuration = sessionDuration
         currentSessionStart = nil
 
-        audioRecorder?.stop()
-        audioRecorder = nil
+        if isUnifiedCaptureActive {
+            isUnifiedCaptureActive = false
+            _ = unifiedCapture.stop(discardFile: false)
+        } else {
+            audioRecorder?.stop()
+            audioRecorder = nil
+        }
         streamingPreview.stop()
-        
+
         // Restore microphone volume if it was boosted
         if UserDefaults.standard.autoBoostMicrophoneVolume {
             Task {
                 await volumeManager.restoreMicrophoneVolume()
             }
         }
-        
+
         // Update @Published properties on main thread
         self.isRecording = false
         self.stopLevelMonitoring()
-        
+        self.meterState.reset()
+
         return recordingURL
     }
     
@@ -214,23 +266,29 @@ internal class AudioRecorder: NSObject, ObservableObject {
     
     func cancelRecording() {
         // Stop recording and cleanup without returning URL
-        audioRecorder?.stop()
-        audioRecorder = nil
+        if isUnifiedCaptureActive {
+            isUnifiedCaptureActive = false
+            _ = unifiedCapture.stop(discardFile: true)
+        } else {
+            audioRecorder?.stop()
+            audioRecorder = nil
+        }
         streamingPreview.stop()
         currentSessionStart = nil
         lastRecordingDuration = nil
-        
+
         // Restore microphone volume if it was boosted
         if UserDefaults.standard.autoBoostMicrophoneVolume {
             Task {
                 await volumeManager.restoreMicrophoneVolume()
             }
         }
-        
+
         // Update @Published properties on main thread
         self.isRecording = false
         self.stopLevelMonitoring()
-        
+        self.meterState.reset()
+
         // Clean up the recording file
         cleanupRecording()
     }
@@ -248,6 +306,7 @@ internal class AudioRecorder: NSObject, ObservableObject {
                 self.audioLevel = normalizedLevel
                 self.audioLevelHistory.removeFirst()
                 self.audioLevelHistory.append(normalizedLevel)
+                self.meterState.updateScalarLevel(normalizedLevel)
             }
         }
     }

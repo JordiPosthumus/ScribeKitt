@@ -123,6 +123,47 @@ class PreviewRegressionTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "out of order"):
             sessions.append("one", 2, "unused")
 
+    def test_preview_skips_gpu_on_pure_silence_and_consecutive_pauses(self):
+        import base64
+        from dataclasses import dataclass
+
+        @dataclass
+        class FakeToken:
+            id: int
+            text: str
+            start: float
+            end: float
+
+        calls = []
+        class CountingModel:
+            preprocessor_config = object()
+            def generate(self, mel):
+                calls.append(mel)
+                tok = FakeToken(id=1, text=" hello", start=0.1, end=0.5)
+                return [SimpleNamespace(tokens=[tok], text="hello")]
+
+        sessions = PreviewSessions(loader=lambda _: CountingModel())
+        sessions.start("s1", "model")
+        silent = base64.b64encode(np.zeros(12800, dtype="<f4").tobytes()).decode("ascii")
+        speech = base64.b64encode((np.sin(np.arange(12800, dtype="<f4") * 0.1) * 0.2).astype("<f4").tobytes()).decode("ascii")
+
+        fake_mlx = SimpleNamespace(array=lambda arr: arr)
+        fake_audio = SimpleNamespace(get_logmel=lambda a, cfg: a)
+        with patch.dict("sys.modules", {"mlx": SimpleNamespace(core=fake_mlx), "mlx.core": fake_mlx,
+                                        "parakeet_mlx": SimpleNamespace(audio=fake_audio), "parakeet_mlx.audio": fake_audio}):
+            # Pure silence before speech: zero GPU decodes
+            res0 = sessions.append("s1", 0, silent)
+            self.assertEqual((res0["active"], res0["draft"], len(calls)), (True, "", 0))
+            # Speech chunk: decodes
+            res1 = sessions.append("s1", 1, speech)
+            self.assertEqual((len(calls), res1["draft"].strip()), (1, "hello"))
+            # First silent chunk after speech: trailing settle decode runs once
+            sessions.append("s1", 2, silent)
+            self.assertEqual(len(calls), 2)
+            # Second consecutive silent chunk: skipped on GPU!
+            res3 = sessions.append("s1", 3, silent)
+            self.assertEqual((len(calls), res3["active"]), (2, True))
+
 
 class PreviewTextContinuityTests(unittest.TestCase):
     @staticmethod
@@ -219,6 +260,30 @@ class TranscribePathTests(unittest.TestCase):
             self.assertEqual(result, {"success": True, "text": "hello hello"})
             self.assertEqual(len(calls), 2)
             self.assertEqual(sum(calls), 30 * SAMPLE_RATE)
+
+    def test_direct_float32_wav_is_read_without_header_contamination(self):
+        import struct
+
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory) / "recording.wav"
+            samples = np.linspace(-0.25, 0.25, SAMPLE_RATE, dtype="<f4")
+            pcm = samples.tobytes()
+            header = struct.pack(
+                "<4sI4s4sIHHIIHH4sI",
+                b"RIFF", 36 + len(pcm), b"WAVE",
+                b"fmt ", 16, 3, 1, SAMPLE_RATE, SAMPLE_RATE * 4, 4, 32,
+                b"data", len(pcm),
+            )
+            path.write_bytes(header + pcm)
+            seen = []
+            def capture(model, data):
+                seen.append(data.copy())
+                return "direct wav"
+            result = transcribe_path("repo", str(path), loader=lambda repo: object(), transcribe_fn=capture)
+            self.assertEqual(result, {"success": True, "text": "direct wav"})
+            self.assertEqual(len(seen), 1)
+            self.assertEqual(len(seen[0]), SAMPLE_RATE)
+            np.testing.assert_allclose(seen[0], samples, rtol=1e-6, atol=1e-6)
 
 
 class TranscribeSamplesTests(unittest.TestCase):

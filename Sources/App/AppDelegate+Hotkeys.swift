@@ -60,7 +60,7 @@ internal extension AppDelegate {
             isHoldRecordingActive = true
             showRecordingIndicator()
             updateMenuBarIcon(isRecording: true)
-            SoundManager().playRecordingStartSound()
+            soundManager.playRecordingStartSound()
         } else {
             isHoldRecordingActive = false
             showRecordingWindowForProcessing {
@@ -84,9 +84,11 @@ internal extension AppDelegate {
         isHoldRecordingActive = false
         updateMenuBarIcon(isRecording: false)
 
-        showRecordingWindowForProcessing {
-            DispatchQueue.main.asyncAfter(deadline: .now() + 0.05) {
-                NotificationCenter.default.post(name: .spaceKeyPressed, object: nil)
+        if recordingWindow?.isVisible == true {
+            NotificationCenter.default.post(name: .stopRecordingRequested, object: nil)
+        } else {
+            showRecordingWindowForProcessing {
+                NotificationCenter.default.post(name: .stopRecordingRequested, object: nil)
             }
         }
     }
@@ -111,10 +113,7 @@ internal extension AppDelegate {
                 if recordingWindow == nil || recordingWindow?.isVisible == false {
                     toggleRecordWindow()
                 }
-
-                DispatchQueue.main.asyncAfter(deadline: .now() + 0.05) {
-                    NotificationCenter.default.post(name: .spaceKeyPressed, object: nil)
-                }
+                NotificationCenter.default.post(name: .stopRecordingRequested, object: nil)
             } else {
                 if !recorder.hasPermission {
                     toggleRecordWindow()
@@ -124,7 +123,7 @@ internal extension AppDelegate {
                 if recorder.startRecording() {
                     showRecordingIndicator()
                     updateMenuBarIcon(isRecording: true)
-                    SoundManager().playRecordingStartSound()
+                    soundManager.playRecordingStartSound()
                 } else {
                     toggleRecordWindow()
                     NotificationCenter.default.post(

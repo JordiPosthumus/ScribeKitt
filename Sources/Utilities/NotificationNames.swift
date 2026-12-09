@@ -6,6 +6,7 @@ import Foundation
 internal extension Notification.Name {
     // MARK: - Settings and Configuration
     static let updateGlobalHotkey = Notification.Name("UpdateGlobalHotkey")
+    static let speechModelChanged = Notification.Name("SpeechModelChanged")
     
     // MARK: - Welcome Flow
     static let welcomeCompleted = Notification.Name("WelcomeCompleted")
@@ -13,6 +14,7 @@ internal extension Notification.Name {
     // MARK: - Recording Events
     static let recordingStartFailed = Notification.Name("RecordingStartFailed")
     static let recordingStopped = Notification.Name("RecordingStopped")
+    static let stopRecordingRequested = Notification.Name("StopRecordingRequested")
     static let targetAppStored = Notification.Name("TargetAppStored")
     static let transcriptionProgress = Notification.Name("TranscriptionProgress")
     

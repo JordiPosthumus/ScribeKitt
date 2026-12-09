@@ -31,6 +31,22 @@ internal extension AppDelegate {
             name: .pressAndHoldSettingsChanged,
             object: nil
         )
+
+        NotificationCenter.default.addObserver(
+            self,
+            selector: #selector(onSpeechModelChanged(_:)),
+            name: .speechModelChanged,
+            object: nil
+        )
+    }
+
+    @objc private func onSpeechModelChanged(_ notification: Notification) {
+        statusItem?.menu = makeStatusMenu()
+        let selected = ParakeetModel.selected()
+        if ParakeetService().isModelCached(for: selected) {
+            let repo = selected.repoPath
+            Task { try? await MLDaemonManager.shared.warmup(type: "parakeet", repo: repo) }
+        }
     }
 
     @objc private func onKeyboardAccessChanged() {

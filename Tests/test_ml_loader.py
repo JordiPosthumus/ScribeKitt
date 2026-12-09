@@ -50,10 +50,20 @@ class LoaderTests(unittest.TestCase):
     def test_cache_evicts_oldest_beyond_the_cap(self):
         with patch("huggingface_hub.hf_hub_download",
                    side_effect=lambda repo, name, **kw: str(self.root / name)), \
-             patch("parakeet_mlx.from_pretrained", return_value=object()):
+             patch("parakeet_mlx.from_pretrained", return_value=object()), \
+             patch("ml.loader.release_gpu_cache") as clear_cache:
             for repo in ("example/a", "example/b", "example/c"):
                 load_parakeet_model(repo)
-        self.assertEqual(set(MODEL_CACHE), {("parakeet", "example/b"), ("parakeet", "example/c")})
+        self.assertEqual(set(MODEL_CACHE), {("parakeet", "example/c")})
+        self.assertEqual(clear_cache.call_count, 2)
+
+    def test_resident_model_returns_active_alternate_model(self):
+        from ml.loader import get_resident_model
+
+        bark = object()
+        with patch("parakeet_mlx.from_pretrained", return_value=bark):
+            load_parakeet_model(str(self.root))
+        self.assertIs(get_resident_model("mlx-community/parakeet-tdt-0.6b-v2"), bark)
 
     def test_memory_limit_configuration_is_exception_safe(self):
         from ml.loader import configure_memory_limits

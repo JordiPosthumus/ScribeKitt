@@ -61,7 +61,13 @@ internal class ParakeetService {
             throw ParakeetError.modelNotReady
         }
 
-        // Step 1: Process audio with Swift AudioProcessor to create raw PCM data
+        // Fast path: recordings from UnifiedAudioCapture are already 16 kHz mono Float32 WAV,
+        // which Python's parakeet.py reads directly from its data chunk with zero transcoding.
+        if Float32WAVWriter.isDirectParakeetWAV(url: audioFileURL) {
+            return try await transcribeWithRawPCM(pcmDataURL: audioFileURL)
+        }
+
+        // Step 1: Process external or legacy audio with Swift AudioProcessor to create raw PCM data
         let pcmDataURL = try await processAudioToRawPCM(audioFileURL: audioFileURL)
         defer {
             // Clean up the temporary PCM file

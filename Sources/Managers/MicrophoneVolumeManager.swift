@@ -29,8 +29,10 @@ internal class MicrophoneVolumeManager {
             originalVolume = currentVolume
             audioDeviceID = deviceID
             
-            // Set volume to maximum
-            let success = try await setInputVolume(deviceID: deviceID, volume: 1.0)
+            // Boost gain while leaving ~0.7 dB headroom on close mics to prevent hard clipping
+            // on plosives; never lower the user's existing input level if it is already higher.
+            let targetVolume: Float32 = max(currentVolume, 0.92)
+            let success = try await setInputVolume(deviceID: deviceID, volume: targetVolume)
             if success {
                 isVolumeBoosted = true
             }

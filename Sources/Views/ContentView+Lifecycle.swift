@@ -40,6 +40,18 @@ internal extension ContentView {
             }
         }
         
+        stopRecordingObserver = NotificationCenter.default.addObserver(
+            forName: .stopRecordingRequested,
+            object: nil,
+            queue: .main
+        ) { _ in
+            Task { @MainActor in
+                if audioRecorder.isRecording {
+                    stopAndProcess()
+                }
+            }
+        }
+
         spaceKeyObserver = NotificationCenter.default.addObserver(
             forName: .spaceKeyPressed,
             object: nil,
@@ -57,7 +69,7 @@ internal extension ContentView {
                     permissionManager.requestPermissionWithEducation()
                 }
                 
-                try? await Task.sleep(for: .seconds(1))
+                try? await Task.sleep(for: .milliseconds(200))
                 isHandlingSpaceKey = false
             }
         }
@@ -68,7 +80,11 @@ internal extension ContentView {
             queue: .main
         ) { _ in
             Task { @MainActor in
-                dismissRecorder()
+                if isEditingTranscript {
+                    cancelInlineEdit()
+                } else {
+                    dismissRecorder()
+                }
             }
         }
         
@@ -114,6 +130,7 @@ internal extension ContentView {
         removeObserver(&pasteShortcutObserver)
         removeObserver(&transcriptionProgressObserver)
         removeObserver(&spaceKeyObserver)
+        removeObserver(&stopRecordingObserver)
         removeObserver(&escapeKeyObserver)
         removeObserver(&recordingFailedObserver)
         removeObserver(&windowFocusObserver)

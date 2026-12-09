@@ -3,10 +3,11 @@
 from __future__ import annotations
 
 import os
+import struct
 from pathlib import Path
-from typing import Any, Dict
+from typing import Any, Dict, Tuple
 
-from .loader import load_parakeet_model
+from .loader import load_parakeet_model, release_gpu_cache
 from .stt_audio import MAX_SECONDS, MIN_SECONDS, SAMPLE_RATE, audio_chunks, join_text
 
 DEFAULT_PARAKEET_REPO = "mlx-community/parakeet-tdt-0.6b-v2"
@@ -38,21 +39,42 @@ def extract_parakeet_text(result: Any) -> str:
     raise AttributeError(f"Cannot extract text from result: {result}")
 
 
-def release_gpu_cache() -> None:
-    """Drop the Metal allocator cache so finished work returns GPU memory.
-
-    MLX retains freed buffers in its cache until the cache limit is reached;
-    without an explicit release, long sessions keep resident memory near the
-    peak of the largest job. Hosts without a Metal device skip this harmlessly.
-    """
-    try:
-        import mlx.core as mx
-
-        # Prefer the current top-level API; older MLX only exposes the alias.
-        clear_cache = getattr(mx, "clear_cache", None) or mx.metal.clear_cache
-        clear_cache()
-    except Exception:
-        pass
+def _pcm_slice(pcm_path: str) -> Tuple[int, int]:
+    """Return (byte_offset, sample_count) for raw Float32 PCM or 16 kHz mono IEEE Float32 WAV."""
+    file_size = os.path.getsize(pcm_path)
+    if file_size >= 44:
+        with open(pcm_path, "rb") as handle:
+            head = handle.read(12)
+            if len(head) == 12 and head[:4] == b"RIFF" and head[8:12] == b"WAVE":
+                is_expected_fmt = False
+                while True:
+                    chunk_hdr = handle.read(8)
+                    if len(chunk_hdr) < 8:
+                        break
+                    chunk_id, chunk_size = struct.unpack("<4sI", chunk_hdr)
+                    if chunk_id == b"fmt " and chunk_size >= 16:
+                        fmt = handle.read(16)
+                        audio_fmt, channels, sample_rate, _, _, bits_per_sample = struct.unpack("<HHIIHH", fmt)
+                        is_expected_fmt = (
+                            audio_fmt == 3
+                            and channels == 1
+                            and sample_rate == SAMPLE_RATE
+                            and bits_per_sample == 32
+                        )
+                        remainder = chunk_size - 16
+                        if remainder > 0:
+                            handle.seek(remainder, os.SEEK_CUR)
+                    elif chunk_id == b"data":
+                        if is_expected_fmt:
+                            offset = handle.tell()
+                            available = max(0, min(chunk_size, file_size - offset))
+                            return offset, available // 4
+                        break
+                    else:
+                        handle.seek(chunk_size, os.SEEK_CUR)
+                    if chunk_size % 2 == 1:
+                        handle.seek(1, os.SEEK_CUR)
+    return 0, file_size // 4
 
 
 def transcribe(repo: str, pcm_path: str) -> Dict[str, Any]:
@@ -60,19 +82,19 @@ def transcribe(repo: str, pcm_path: str) -> Dict[str, Any]:
 
 
 def transcribe_path(repo: str, pcm_path: str, loader=None, transcribe_fn=None) -> Dict[str, Any]:
-    """Transcribe a dictation PCM file with bounded duration and memory.
+    """Transcribe a dictation PCM/WAV file with bounded duration and memory.
 
     Recordings beyond SINGLE_PASS_MAX_SECONDS reuse the 20-25 second chunking,
     so an hours-long dictation can never request the unbounded full-attention
     pass that spiked resident memory under pressure. The duration bound uses
-    the file size alone, so oversize input is rejected before any model loads.
+    the header/file size alone, so oversize input is rejected before any model loads.
     """
     if not os.path.exists(pcm_path):
         raise FileNotFoundError(f"PCM file not found: {pcm_path}")
     if not os.access(pcm_path, os.R_OK):
         raise PermissionError(f"Cannot read PCM file: {pcm_path}")
 
-    total_samples = os.path.getsize(pcm_path) // 4
+    byte_offset, total_samples = _pcm_slice(pcm_path)
     # Integer sample counts match the HTTP path exactly: a 7200 s recording is
     # accepted, one sample more is not, and sub-minimum audio fails loudly
     # instead of reaching the model with an empty array.
@@ -86,10 +108,13 @@ def transcribe_path(repo: str, pcm_path: str, loader=None, transcribe_fn=None) -
     if total_samples <= SINGLE_PASS_MAX_SECONDS * SAMPLE_RATE:
         import numpy as np
 
-        audio_data = np.fromfile(pcm_path, dtype=np.float32)
+        with open(pcm_path, "rb") as handle:
+            if byte_offset:
+                handle.seek(byte_offset)
+            audio_data = np.fromfile(handle, dtype="<f4", count=total_samples)
         return {"success": True, "text": decode(model, audio_data)}
     text = ""
-    for samples, overlap in audio_chunks(Path(pcm_path)):
+    for samples, overlap in audio_chunks(Path(pcm_path), start_offset=byte_offset, total_samples=total_samples):
         text = join_text(text, decode(model, samples), overlap)
     return {"success": True, "text": text}
 

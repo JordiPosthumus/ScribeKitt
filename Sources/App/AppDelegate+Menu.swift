@@ -14,6 +14,7 @@ internal extension AppDelegate {
         menu.addItem(makeSpeechModelMenuItem())
         menu.addItem(NSMenuItem.separator())
         menu.addItem(NSMenuItem(title: "History...", action: #selector(showDashboard), keyEquivalent: ""))
+        menu.addItem(NSMenuItem(title: "Dictionary...", action: #selector(showDictionary), keyEquivalent: ""))
         menu.addItem(NSMenuItem(title: "Settings...", action: #selector(showSettings), keyEquivalent: ","))
         menu.addItem(NSMenuItem(title: "Setup & Permissions...", action: #selector(showLocalSetup), keyEquivalent: ""))
         menu.addItem(NSMenuItem.separator())
@@ -48,11 +49,21 @@ internal extension AppDelegate {
         UserDefaults.standard.set(raw, forKey: AppDefaults.Keys.selectedParakeetModel)
         Logger.app.info("Speech model selected: \(model.displayName, privacy: .public)")
         statusItem?.menu = makeStatusMenu()
+        // Pre-warm the newly chosen model in the background (also evicts the previous one).
+        if ParakeetService().isModelCached(for: model) {
+            let repo = model.repoPath
+            Task { try? await MLDaemonManager.shared.warmup(type: "parakeet", repo: repo) }
+        }
     }
 
     @MainActor @objc func showDashboard() {
         Logger.app.info("Dashboard menu item selected")
         DashboardWindowManager.shared.showDashboardWindow(selectedNav: .transcripts)
+    }
+
+    @MainActor @objc func showDictionary() {
+        Logger.app.info("Dictionary menu item selected")
+        DashboardWindowManager.shared.showDashboardWindow(selectedNav: .dictionary)
     }
 
     @MainActor @objc func showSettings() {

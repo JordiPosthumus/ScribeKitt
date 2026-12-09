@@ -40,6 +40,16 @@ internal class KeyboardEventHandler {
         let key = event.charactersIgnoringModifiers?.lowercased() ?? ""
         let modifiers = event.modifierFlags
 
+        // When the user is inline-editing text in the recorder card, let normal typing,
+        // spacebar, selection, and paste pass directly to the text editor.
+        if window.firstResponder is NSTextView {
+            if event.keyCode == 53 { // Escape exits inline edit cleanly
+                NotificationCenter.default.post(name: .escapeKeyPressed, object: nil)
+                return nil
+            }
+            return event
+        }
+
         if Self.isPasteShortcut(event) {
             Self.notifyPasteShortcut()
             return event

@@ -12,7 +12,15 @@ internal extension AppDelegate {
 
         // Ensure a single, consistent set of defaults before any UI/services read from UserDefaults/AppStorage.
         AppDefaults.register()
-        Task { await LocalSTTSettings.shared.apply() }
+        Task {
+            await LocalSTTSettings.shared.apply()
+            // Warm the active speech model quietly in the background so the first
+            // dictation is instant and the localhost API is immediately ready.
+            if LocalSetupManager.shared.isReady, ParakeetService().isModelCached() {
+                let repo = ParakeetModel.selected().repoPath
+                try? await MLDaemonManager.shared.warmup(type: "parakeet", repo: repo)
+            }
+        }
 
         do {
             try DataManager.shared.initialize()

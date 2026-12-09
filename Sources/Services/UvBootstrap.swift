@@ -1,3 +1,4 @@
+import CryptoKit
 import Foundation
 
 internal enum UvError: Error, LocalizedError {
@@ -78,6 +79,20 @@ internal struct UvBootstrap {
         throw UvError.uvNotFound
     }
 
+    private static let syncStampFilename = ".pyproject.sha256"
+
+    /// Fast-path resolver for normal daemon startup: reuses an already-synced `.venv`
+    /// without invoking `which uv`, `uv --version`, or `uv sync` when `pyproject.toml`
+    /// has not changed since the last successful sync.
+    static func resolvePythonFast(userPython: String? = nil, log: ((String)->Void)? = nil) throws -> URL {
+        if let proj = try? projectDir(),
+           let existingPython = existingVenvPython(in: proj),
+           isVenvUpToDate(in: proj) {
+            return existingPython
+        }
+        return try ensureVenv(userPython: userPython, log: log)
+    }
+
     // Ensure project exists and dependencies are synced with uv. Returns path to project .venv python.
     // If userPython is nil, we let uv provision or use its managed interpreter (via --python 3.x)
     static func ensureVenv(userPython: String? = nil, log: ((String)->Void)? = nil) throws -> URL {
@@ -97,29 +112,76 @@ internal struct UvBootstrap {
             if status != 0 { throw UvError.venvCreationFailed(err.isEmpty ? out : err) }
         }
 
-        // Run uv sync in project directory. We do not enforce --frozen so that
-        // a stale lock can be updated to match the bundled pyproject.toml.
+        // Run uv sync in project directory. Try --offline first when a venv already
+        // exists so routine upgrades finish in milliseconds without hitting PyPI.
         log?("Syncing project dependencies via uv sync…")
-        let (out, err, status) = runInDir(uv.path, ["sync"], cwd: proj)
+        var (out, err, status) = runInDir(uv.path, ["sync", "--offline"], cwd: proj)
+        if status != 0 {
+            (out, err, status) = runInDir(uv.path, ["sync"], cwd: proj)
+        }
         if status != 0 { throw UvError.syncFailed(err.isEmpty ? out : err) }
 
+        writeSyncStamp(in: proj)
+
         // Return the project venv python
+        if let python = existingVenvPython(in: proj) {
+            return python
+        }
+        throw UvError.pythonNotUsable("project venv python not found")
+    }
+
+    private static func existingVenvPython(in proj: URL) -> URL? {
+        let fm = FileManager.default
         let candidates = [
             proj.appendingPathComponent(".venv/bin/python3").path,
             proj.appendingPathComponent(".venv/bin/python").path
         ]
-        for c in candidates { if fm.isExecutableFile(atPath: c) { return URL(fileURLWithPath: c) } }
-        throw UvError.pythonNotUsable("project venv python not found")
+        for c in candidates where fm.isExecutableFile(atPath: c) {
+            return URL(fileURLWithPath: c)
+        }
+        return nil
+    }
+
+    private static func bundledPyprojectURL() -> URL? {
+        guard let res = Bundle.main.resourceURL else { return nil }
+        let fm = FileManager.default
+        let candidates = [
+            res.appendingPathComponent("pyproject.toml"),
+            res.appendingPathComponent("Resources/pyproject.toml")
+        ]
+        return candidates.first(where: { fm.fileExists(atPath: $0.path) })
+    }
+
+    private static func sha256Hex(of url: URL) -> String? {
+        guard let data = try? Data(contentsOf: url) else { return nil }
+        let digest = SHA256.hash(data: data)
+        return digest.map { String(format: "%02x", $0) }.joined()
+    }
+
+    private static func isVenvUpToDate(in proj: URL) -> Bool {
+        let stampURL = proj.appendingPathComponent(syncStampFilename)
+        guard let savedHash = try? String(contentsOf: stampURL, encoding: .utf8)
+            .trimmingCharacters(in: .whitespacesAndNewlines),
+              !savedHash.isEmpty else {
+            return false
+        }
+        let referenceURL = bundledPyprojectURL() ?? proj.appendingPathComponent("pyproject.toml")
+        guard let currentHash = sha256Hex(of: referenceURL) else {
+            return false
+        }
+        return savedHash == currentHash
+    }
+
+    private static func writeSyncStamp(in proj: URL) {
+        let referenceURL = bundledPyprojectURL() ?? proj.appendingPathComponent("pyproject.toml")
+        guard let hash = sha256Hex(of: referenceURL) else { return }
+        let stampURL = proj.appendingPathComponent(syncStampFilename)
+        try? hash.write(to: stampURL, atomically: true, encoding: .utf8)
     }
 
     // Copy pyproject.toml and uv.lock from bundle to per-user project dir
     private static func copyProjectFilesIfNeeded(to proj: URL) throws {
-        guard let res = Bundle.main.resourceURL else { return }
-        let fm = FileManager.default
-        // Support both flattened and nested resource layouts for pyproject.toml only.
-        // We intentionally do NOT copy a bundled uv.lock to avoid mismatches.
-        let pyCandidates = [res.appendingPathComponent("pyproject.toml"), res.appendingPathComponent("Resources/pyproject.toml")]
-        if let src = pyCandidates.first(where: { fm.fileExists(atPath: $0.path) }) {
+        if let src = bundledPyprojectURL() {
             let dest = proj.appendingPathComponent("pyproject.toml")
             try copyIfDifferent(src: src, dst: dest)
         }
@@ -188,11 +250,11 @@ internal struct UvBootstrap {
     private static func copyIfDifferent(src: URL, dst: URL) throws {
         let fm = FileManager.default
         if fm.fileExists(atPath: dst.path) {
-            let sAttr = try fm.attributesOfItem(atPath: src.path)
-            let dAttr = try fm.attributesOfItem(atPath: dst.path)
-            let sSize = (sAttr[.size] as? NSNumber)?.intValue ?? -1
-            let dSize = (dAttr[.size] as? NSNumber)?.intValue ?? -2
-            if sSize == dSize { return }
+            if let sData = try? Data(contentsOf: src),
+               let dData = try? Data(contentsOf: dst),
+               sData == dData {
+                return
+            }
             try fm.removeItem(at: dst)
         }
         try fm.copyItem(at: src, to: dst)

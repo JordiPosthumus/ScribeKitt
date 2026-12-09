@@ -6,6 +6,7 @@ internal class AppDelegate: NSObject, NSApplicationDelegate {
     var hotKeyManager: HotKeyManager?
     var keyboardEventHandler: KeyboardEventHandler?
     var windowController = WindowController()
+    let soundManager = SoundManager()
     weak var recordingWindow: NSWindow?
     var recordingWindowDelegate: RecordingWindowDelegate?
     var audioRecorder: AudioRecorder?

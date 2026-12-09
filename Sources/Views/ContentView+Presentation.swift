@@ -7,6 +7,12 @@ internal extension ContentView {
         completionTask?.cancel()
         completionTask = nil
         finalText = nil
+        originalFinalText = ""
+        editableTranscript = ""
+        isEditingTranscript = false
+        dictionarySuggestion = nil
+        dictionarySavedBanner = nil
+        dismissStartedAt = nil
         transcriptPasteboardChangeCount = nil
         transcriptWasPasted = false
         processingTask?.cancel()
@@ -27,20 +33,37 @@ internal extension ContentView {
         let display = window.screen ?? WindowController.recordingScreen()
         let available = display?.visibleFrame.size ?? TranscriptPresentation.defaultAvailableSize
         transcriptAvailableSize = available
-        let size = TranscriptPresentation.size(finalText: finalText, live: streamingPreview.isEnabledForSession,
-            liveText: streamingPreview.stableText + streamingPreview.draftText, available: available)
+        let activeText = isEditingTranscript ? editableTranscript : finalText
+        let size = TranscriptPresentation.size(
+            finalText: activeText,
+            live: streamingPreview.isEnabledForSession,
+            liveText: streamingPreview.stableText + streamingPreview.draftText,
+            available: available,
+            editing: isEditingTranscript
+        )
         let screen = display?.frame ?? window.frame
         let frame = RecorderWindowGeometry.centered(size: size, on: screen)
-        if window.frame != frame { window.setFrame(frame, display: true) }
+        if window.frame != frame {
+            if window.isVisible {
+                NSAnimationContext.runAnimationGroup { ctx in
+                    ctx.duration = 0.16
+                    ctx.timingFunction = CAMediaTimingFunction(name: .easeOut)
+                    window.animator().setFrame(frame, display: true)
+                }
+            } else {
+                window.setFrame(frame, display: true)
+            }
+        }
     }
 
     func dismissCompletedTranscriptAfterPaste(changeCount: Int) {
-        guard !audioRecorder.isRecording, transcriptPasteboardChangeCount != nil,
+        guard !audioRecorder.isRecording, !isEditingTranscript, transcriptPasteboardChangeCount != nil,
               transcriptPasteboardChangeCount == changeCount,
               transcriptPasteboardChangeCount == NSPasteboard.general.changeCount else { return }
         transcriptWasPasted = true
         completionTask?.cancel()
         completionTask = nil
+        dismissStartedAt = nil
         hideRecordingWindow()
         showSuccess = false
         finalText = nil

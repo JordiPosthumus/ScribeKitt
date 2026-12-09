@@ -2,19 +2,43 @@
 
 from __future__ import annotations
 
+import gc
 import os
 from pathlib import Path
-from typing import Any, Dict, Tuple
+from typing import Any, Dict, Optional, Tuple
 
 # Keep HF from grabbing a token implicitly; don't force offline globally here.
 os.environ["HF_HUB_DISABLE_IMPLICIT_TOKEN"] = "1"
 os.environ.setdefault("HF_HUB_DISABLE_PROGRESS_BARS", "1")
 
 MODEL_CACHE: Dict[Tuple[str, str], Any] = {}
-# Distinct repos rarely exceed one; the cap only prevents unbounded growth if
-# future builds ever switch repos inside one daemon lifetime.
-MAX_CACHED_MODELS = 2
+# Keep one active speech model resident so switching between Parakeet and Bark
+# never holds two multi-gigabyte models in unified memory simultaneously.
+MAX_CACHED_MODELS = 1
 HF_ENV_KEYS = ("HF_HUB_OFFLINE", "TRANSFORMERS_OFFLINE")
+
+
+def release_gpu_cache() -> None:
+    """Drop the Metal allocator cache so finished work returns GPU memory."""
+    try:
+        import mlx.core as mx
+
+        clear_cache = getattr(mx, "clear_cache", None) or mx.metal.clear_cache
+        clear_cache()
+    except Exception:
+        pass
+
+
+def get_resident_model(preferred_repo: Optional[str] = None) -> Any:
+    """Return the preferred cached model if loaded, else the active resident model."""
+    if preferred_repo is not None:
+        preferred = MODEL_CACHE.get(("parakeet", preferred_repo))
+        if preferred is not None:
+            return preferred
+    if not MODEL_CACHE:
+        return None
+    # Dict preserves insertion order; the last entry is the most recently loaded model.
+    return next(reversed(MODEL_CACHE.values()))
 
 
 def _set_offline_env() -> Dict[str, str]:
@@ -66,8 +90,13 @@ def load_parakeet_model(repo: str):
     _restore_env(previous)
 
     MODEL_CACHE[cache_key] = model
+    evicted = False
     while len(MODEL_CACHE) > MAX_CACHED_MODELS:
         MODEL_CACHE.pop(next(iter(MODEL_CACHE)))
+        evicted = True
+    if evicted:
+        gc.collect()
+        release_gpu_cache()
     return model
 
 

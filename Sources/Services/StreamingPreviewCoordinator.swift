@@ -23,25 +23,28 @@ internal final class StreamingPreviewCoordinator: ObservableObject {
         self.allowsCapture = allowsCapture
     }
 
-    func start(enabled: Bool) {
+    @discardableResult
+    func start(enabled: Bool, externalFeed: Bool = false) -> UUID? {
         stop()
         stableText = ""
         draftText = ""
         problem = nil
         isEnabledForSession = enabled
-        guard enabled, allowsCapture else { return }
+        guard enabled, allowsCapture else { return nil }
         let id = UUID()
         sessionID = id
         isPreparing = true
-        do {
-            try capture.start(onPCM: { [weak self] data in
-                Task { @MainActor in self?.receive(data, sessionID: id) }
-            }, onFailure: { [weak self] in
-                Task { @MainActor in self?.fail(sessionID: id, reason: "Audio preview unavailable") }
-            })
-        } catch {
-            fail(sessionID: id, reason: "Audio preview unavailable")
-            return
+        if !externalFeed {
+            do {
+                try capture.start(onPCM: { [weak self] data in
+                    Task { @MainActor in self?.receive(data, sessionID: id) }
+                }, onFailure: { [weak self] in
+                    Task { @MainActor in self?.fail(sessionID: id, reason: "Audio preview unavailable") }
+                })
+            } catch {
+                fail(sessionID: id, reason: "Audio preview unavailable")
+                return nil
+            }
         }
         worker = Task { [weak self, daemon] in
             do {
@@ -64,8 +67,13 @@ internal final class StreamingPreviewCoordinator: ObservableObject {
                     guard self.sessionID == id else { return }
                     guard result.active else { throw MLDaemonError.remoteError("Preview session ended") }
                     sequence += 1
-                    self.stableText = result.stable
-                    self.draftText = result.draft
+                    let (appliedStable, appliedDraft) = Self.applyDictionaryPreservingBoundary(
+                        stable: result.stable,
+                        draft: result.draft,
+                        store: CustomDictionaryStore.shared
+                    )
+                    self.stableText = appliedStable
+                    self.draftText = appliedDraft
                 }
             } catch is CancellationError {
                 // Final transcription or the next recording now owns presentation.
@@ -76,6 +84,15 @@ internal final class StreamingPreviewCoordinator: ObservableObject {
             }
             await daemon.endPreview(sessionID: id)
         }
+        return id
+    }
+
+    func feedExternalPCM(_ data: Data, sessionID id: UUID) {
+        receive(data, sessionID: id)
+    }
+
+    func failExternal(sessionID id: UUID, reason: String) {
+        fail(sessionID: id, reason: reason)
     }
 
     func stop() {
@@ -103,5 +120,32 @@ internal final class StreamingPreviewCoordinator: ObservableObject {
         guard sessionID == id else { return }
         stop()
         problem = reason
+    }
+
+    /// Applies custom dictionary rules to live preview while handling multi-word aliases
+    /// that straddle the boundary between `stable` and `draft`.
+    private static func applyDictionaryPreservingBoundary(
+        stable: String,
+        draft: String,
+        store: CustomDictionaryStore
+    ) -> (String, String) {
+        let appliedStable = store.apply(to: stable).text
+        let appliedDraft = store.apply(to: draft).text
+        let combined = store.apply(to: stable + draft).text
+        guard combined != appliedStable + appliedDraft else {
+            return (appliedStable, appliedDraft)
+        }
+        // Find longest common prefix between appliedStable and combined, snapped back to whitespace.
+        var idxA = appliedStable.startIndex
+        var idxB = combined.startIndex
+        var lastBoundary = combined.startIndex
+        while idxA < appliedStable.endIndex && idxB < combined.endIndex && appliedStable[idxA] == combined[idxB] {
+            if combined[idxB].isWhitespace {
+                lastBoundary = combined.index(after: idxB)
+            }
+            idxA = appliedStable.index(after: idxA)
+            idxB = combined.index(after: idxB)
+        }
+        return (String(combined[..<lastBoundary]), String(combined[lastBoundary...]))
     }
 }

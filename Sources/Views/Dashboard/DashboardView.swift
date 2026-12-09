@@ -4,6 +4,7 @@ import AppKit
 // MARK: - Navigation Item
 internal enum DashboardNavItem: String, CaseIterable, Identifiable, Hashable {
     case transcripts = "Transcripts"
+    case dictionary = "Dictionary"
     case recording = "Recording"
     case preferences = "Preferences"
 
@@ -12,6 +13,7 @@ internal enum DashboardNavItem: String, CaseIterable, Identifiable, Hashable {
     var icon: String {
         switch self {
         case .transcripts: return "doc.text"
+        case .dictionary: return "character.book.closed"
         case .recording: return "waveform"
         case .preferences: return "slider.horizontal.3"
         }
@@ -42,7 +44,7 @@ internal struct DashboardView: View {
             }
             .pickerStyle(.segmented)
             .labelsHidden()
-            .frame(maxWidth: 400)
+            .frame(maxWidth: 460)
             .padding(16)
 
             Divider()
@@ -56,6 +58,8 @@ internal struct DashboardView: View {
         switch item {
         case .transcripts:
             DashboardTranscriptsView()
+        case .dictionary:
+            DashboardDictionaryView()
         case .recording:
             DashboardRecordingView()
         case .preferences:

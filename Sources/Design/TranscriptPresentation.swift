@@ -2,11 +2,12 @@ import AppKit
 
 internal enum TranscriptPresentation {
     static let width: CGFloat = 640
-    static let compactHeight: CGFloat = 300
-    static let liveHeight: CGFloat = 300
+    static let compactHeight: CGFloat = 260
+    static let liveHeight: CGFloat = 260
+    static let editingMinHeight: CGFloat = 296
     static let defaultAvailableSize = CGSize(width: 1440, height: 1000)
-    static let sideWidth: CGFloat = 172
-    static let chromeHeight: CGFloat = 94
+    static let sideWidth: CGFloat = 186
+    static let chromeHeight: CGFloat = 86
 
     struct Layout {
         let size: CGSize
@@ -21,46 +22,59 @@ internal enum TranscriptPresentation {
         return min(6, max(0.85, 0.65 + Double(words) * 0.045))
     }
 
-    static func size(finalText: String?, live: Bool, liveText: String = "",
-                     available: CGSize = defaultAvailableSize) -> CGSize {
-        layout(text: finalText ?? liveText, live: finalText == nil && live, available: available).size
+    static func size(
+        finalText: String?,
+        live: Bool,
+        liveText: String = "",
+        available: CGSize = defaultAvailableSize,
+        editing: Bool = false
+    ) -> CGSize {
+        layout(
+            text: finalText ?? liveText,
+            live: finalText == nil && live,
+            available: available,
+            editing: editing
+        ).size
     }
 
-    static func layout(text: String, live: Bool, available: CGSize = defaultAvailableSize) -> Layout {
+    static func layout(
+        text: String,
+        live: Bool,
+        available: CGSize = defaultAvailableSize,
+        editing: Bool = false
+    ) -> Layout {
         let text = text.trimmingCharacters(in: .whitespacesAndNewlines)
         let maxWidth = max(320, min(1000, available.width - 48))
         let maxHeight = max(220, min(840, available.height - 80))
         let heightLimit = min(560, maxHeight)
+        let extraChrome: CGFloat = editing ? 66 : 16
+        let minHeight: CGFloat = editing ? min(maxHeight, editingMinHeight) : compactHeight
         var panelWidth = min(width, maxWidth)
         func measured(_ value: String, width: CGFloat) -> CGFloat {
             textHeight(value, width: width - sideWidth - 60)
         }
         // A character-count lower bound on the wrapped line count skips full-text
         // measurement once the transcript cannot possibly fit the widest panel.
-        // No SF Pro glyph at 15 pt renders narrower than three points, so the
-        // estimate overestimates characters per line and underestimates lines:
-        // it only rejects text that is certain to overflow, and the exact path
-        // below stays authoritative for anything shorter.
         func cannotFit(_ width: CGFloat) -> Bool {
             let textWidth = width - sideWidth - 60
             let maximumCharsPerLine = max(1, Int(textWidth / 3))
             let minimumLines = (text.count + maximumCharsPerLine - 1) / maximumCharsPerLine
-            return CGFloat(minimumLines) * excerptLineHeight > heightLimit - chromeHeight - 16
+            return CGFloat(minimumLines) * excerptLineHeight > heightLimit - chromeHeight - extraChrome
         }
-        let certainToTruncate = cannotFit(maxWidth)
+        let certainToTruncate = !editing && cannotFit(maxWidth)
         if certainToTruncate {
             panelWidth = maxWidth
         } else {
             // Widen longer dictations before asking the user to scan a tall narrow column.
-            while measured(text, width: panelWidth) + chromeHeight + 16 > heightLimit, panelWidth < maxWidth {
+            while measured(text, width: panelWidth) + chromeHeight + extraChrome > heightLimit, panelWidth < maxWidth {
                 panelWidth = min(maxWidth, panelWidth + 120)
             }
         }
         let panelHeight = certainToTruncate ? maxHeight
-            : min(maxHeight, max(compactHeight, ceil(measured(text, width: panelWidth)) + chromeHeight + 16))
+            : min(maxHeight, max(minHeight, ceil(measured(text, width: panelWidth)) + chromeHeight + extraChrome))
         let size = CGSize(width: panelWidth, height: panelHeight)
-        if !certainToTruncate {
-            guard measured(text, width: panelWidth) + 8 > panelHeight - chromeHeight else {
+        if editing || !certainToTruncate {
+            if editing || measured(text, width: panelWidth) + 8 <= panelHeight - chromeHeight {
                 return Layout(size: size, text: text, isTruncated: false)
             }
         }

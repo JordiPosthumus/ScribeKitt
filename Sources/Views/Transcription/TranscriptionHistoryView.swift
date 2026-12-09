@@ -10,6 +10,8 @@ internal struct TranscriptionHistoryView: View {
     @State private var showError = false
     @State private var errorMessage = ""
     @State private var isBusy = false
+    @State private var showCopiedFeedback = false
+    @State private var showQuickDictionarySheet = false
 
     @State private var selection: Set<TranscriptionRecord.ID> = []
 
@@ -43,7 +45,10 @@ internal struct TranscriptionHistoryView: View {
                 Button {
                     copySelectedToClipboard()
                 } label: {
-                    Label("Copy", systemImage: "doc.on.doc")
+                    Label(
+                        showCopiedFeedback ? "Copied" : "Copy",
+                        systemImage: showCopiedFeedback ? "checkmark" : "doc.on.doc"
+                    )
                 }
                 .disabled(selectedRecords.isEmpty)
 
@@ -136,7 +141,10 @@ internal struct TranscriptionHistoryView: View {
     private var detailPane: some View {
         Group {
             if let record = primarySelection {
-                TranscriptionDetailView(record: record)
+                TranscriptionDetailView(
+                    record: record,
+                    onTeachWord: { showQuickDictionarySheet = true }
+                )
             } else {
                 ContentUnavailableView(
                     "Select a Transcript",
@@ -147,6 +155,9 @@ internal struct TranscriptionHistoryView: View {
             }
         }
         .background(Color(nsColor: .windowBackgroundColor))
+        .sheet(isPresented: $showQuickDictionarySheet) {
+            QuickAddDictionarySheet()
+        }
     }
 
     private var deleteSelectedButtonTitle: String {
@@ -156,9 +167,13 @@ internal struct TranscriptionHistoryView: View {
     }
 
     private func copyToClipboard(_ text: String) {
-        TranscriptClipboard.copy(text)
-        
-        // Brief visual feedback could be added here
+        if TranscriptClipboard.copy(text) {
+            showCopiedFeedback = true
+            Task { @MainActor in
+                try? await Task.sleep(for: .seconds(1.5))
+                showCopiedFeedback = false
+            }
+        }
     }
 
     private func copySelectedToClipboard() {
@@ -230,14 +245,110 @@ private struct TranscriptionHistoryEmptyContent: View {
 
 private struct TranscriptionDetailView: View {
     let record: TranscriptionRecord
+    let onTeachWord: () -> Void
+
+    private var wordCount: Int {
+        record.text.split(whereSeparator: { $0.isWhitespace }).count
+    }
 
     var body: some View {
-        ScrollView {
-            Text(record.text)
-                .textSelection(.enabled)
-                .frame(maxWidth: .infinity, alignment: .leading)
-                .padding(12)
+        VStack(spacing: 0) {
+            HStack(spacing: 10) {
+                if let model = record.modelUsed {
+                    Text(ParakeetModel.displayName(forStoredValue: model))
+                        .font(.caption2.weight(.semibold))
+                        .padding(.horizontal, 6)
+                        .padding(.vertical, 2)
+                        .background(.secondary.opacity(0.14), in: Capsule())
+                        .foregroundStyle(.secondary)
+                }
+                if let duration = record.formattedDuration {
+                    Label(duration, systemImage: "clock")
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                }
+                Text("\(wordCount) \(wordCount == 1 ? "word" : "words")")
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+                    .monospacedDigit()
+                Spacer()
+                Button {
+                    onTeachWord()
+                } label: {
+                    Label("Add to Dictionary…", systemImage: "character.book.closed")
+                        .font(.caption)
+                }
+                .buttonStyle(.borderless)
+                .help("Teach ScribeKitt a word from this transcript")
+            }
+            .padding(.horizontal, 12)
+            .padding(.vertical, 7)
+
+            Divider()
+
+            ScrollView {
+                Text(record.text)
+                    .textSelection(.enabled)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .padding(12)
+            }
         }
+    }
+}
+
+private struct QuickAddDictionarySheet: View {
+    @Environment(\.dismiss) private var dismiss
+    @State private var heardAs = ""
+    @State private var replaceWith = ""
+    @State private var caseSensitive = false
+
+    private var canSave: Bool {
+        !heardAs.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+            && !replaceWith.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+    }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 14) {
+            Text("Add Word to Dictionary")
+                .font(.headline)
+
+            VStack(alignment: .leading, spacing: 6) {
+                Text("Heard as (wrong spelling, comma-separated)")
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+                TextField("e.g. Scribe Kit", text: $heardAs)
+                    .textFieldStyle(.roundedBorder)
+            }
+
+            VStack(alignment: .leading, spacing: 6) {
+                Text("Replace with (correct spelling)")
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+                TextField("e.g. ScribeKitt", text: $replaceWith)
+                    .textFieldStyle(.roundedBorder)
+            }
+
+            Toggle("Case sensitive", isOn: $caseSensitive)
+
+            HStack {
+                Spacer()
+                Button("Cancel") { dismiss() }
+                    .keyboardShortcut(.cancelAction)
+                Button("Add Rule") {
+                    CustomDictionaryStore.shared.addRule(
+                        heardAs: heardAs,
+                        replaceWith: replaceWith,
+                        caseSensitive: caseSensitive
+                    )
+                    dismiss()
+                }
+                .buttonStyle(.borderedProminent)
+                .disabled(!canSave)
+                .keyboardShortcut(.defaultAction)
+            }
+        }
+        .padding(18)
+        .frame(width: 360)
     }
 }
 

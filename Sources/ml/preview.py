@@ -13,6 +13,11 @@ from typing import Any
 from .loader import load_parakeet_model
 from .parakeet import extract_parakeet_text, release_gpu_cache
 
+# Conservative silence floor (~-52 dBFS) so whispered words still trigger preview
+# while pauses/dead air skip redundant 8-second full-attention GPU decodes.
+SILENCE_RMS_THRESHOLD = 0.0025
+PREVIEW_WINDOW_SAMPLES = 16000 * 8
+
 
 def merge_preview_tokens(previous, incoming, window_start):
     """Retain words leaving the audio window, replacing its overlapping draft.
@@ -60,10 +65,15 @@ class PreviewSessions:
         self.loader = loader or load_parakeet_model
         self.session_id = None
         self.model = None
-        self.audio = bytearray()
+        self._ring = None
+        self._ring_len = 0
         self.samples_seen = 0
         self.tokens = []
         self.sequence = 0
+        self._committed_count = 0
+        self._committed_text = ""
+        self._heard_speech = False
+        self._trailing_quiet_decoded = False
 
     def start(self, session_id: str, repo: str) -> dict[str, Any]:
         if not isinstance(session_id, str) or not session_id:
@@ -73,36 +83,90 @@ class PreviewSessions:
         self.session_id = session_id
         return {"success": True}
 
+    def _split_text(self, offset: float) -> tuple[str, str]:
+        safe_boundary = max(0.0, offset - 1.0)
+        if self._committed_count > len(self.tokens):
+            self._committed_count = 0
+            self._committed_text = ""
+        # Advance immutable prefix for tokens well behind the rolling window.
+        newly_committed = []
+        while self._committed_count < len(self.tokens) and self.tokens[self._committed_count].end <= safe_boundary:
+            newly_committed.append(self.tokens[self._committed_count].text)
+            self._committed_count += 1
+        if newly_committed:
+            self._committed_text += "".join(newly_committed)
+
+        tail_stable = []
+        draft_parts = []
+        for token in self.tokens[self._committed_count:]:
+            if token.end <= offset:
+                tail_stable.append(token.text)
+            else:
+                draft_parts.append(token.text)
+        stable = self._committed_text + "".join(tail_stable)
+        draft = "".join(draft_parts)
+        return stable, draft
+
     def append(self, session_id: str, sequence: int, audio_b64: str) -> dict[str, Any]:
         if session_id != self.session_id or self.model is None:
             return {"active": False, "stable": "", "draft": ""}
         if sequence != self.sequence:
             raise ValueError("Preview audio arrived out of order")
         raw = base64.b64decode(audio_b64, validate=True)
-        if not raw or len(raw) % 4 or len(raw) > 16000 * 4 * 8:
+        if not raw or len(raw) % 4 or len(raw) > PREVIEW_WINDOW_SAMPLES * 4:
             raise ValueError("Preview requires up to eight seconds of mono 16 kHz Float32 PCM")
         import numpy as np
-        import mlx.core as mx
-        from parakeet_mlx.audio import get_logmel
 
         samples = np.frombuffer(raw, dtype="<f4")
         if not np.isfinite(samples).all():
             raise ValueError("Preview audio contains non-finite samples")
-        self.audio.extend(raw)
-        self.samples_seen += len(samples)
-        del self.audio[:max(0, len(self.audio) - 16000 * 4 * 8)]
-        # Re-decode the recent window so a bad partial word cannot corrupt later
-        # updates. No attention swaps or stream decoder state here; the
-        # allocator cache is released at session end, not per update.
-        window = np.frombuffer(bytes(self.audio), dtype="<f4")
+        if self._ring is None:
+            self._ring = np.empty(PREVIEW_WINDOW_SAMPLES, dtype="<f4")
+            self._ring_len = 0
+        count = len(samples)
+        if count >= PREVIEW_WINDOW_SAMPLES:
+            self._ring[:] = samples[-PREVIEW_WINDOW_SAMPLES:]
+            self._ring_len = PREVIEW_WINDOW_SAMPLES
+        elif self._ring_len + count <= PREVIEW_WINDOW_SAMPLES:
+            self._ring[self._ring_len:self._ring_len + count] = samples
+            self._ring_len += count
+        else:
+            keep = PREVIEW_WINDOW_SAMPLES - count
+            self._ring[:keep] = self._ring[self._ring_len - keep:self._ring_len]
+            self._ring[keep:] = samples
+            self._ring_len = PREVIEW_WINDOW_SAMPLES
+        self.samples_seen += count
+        offset = max(0, self.samples_seen - self._ring_len) / 16000
+
+        rms = float(np.sqrt(np.mean(samples * samples)))
+        is_quiet = rms < SILENCE_RMS_THRESHOLD
+        if not is_quiet:
+            self._heard_speech = True
+            self._trailing_quiet_decoded = False
+        elif not self._heard_speech or self._trailing_quiet_decoded:
+            # Pure silence before speech or continued pause after a settled trailing chunk:
+            # skip GPU work while keeping token stability and sequence numbers up to date.
+            self.sequence += 1
+            stable, draft = self._split_text(offset)
+            return {
+                "active": True,
+                "stable": stable,
+                "draft": draft if stable else draft.lstrip(),
+            }
+        else:
+            # Run one trailing pass after speech ends so the final syllable settles.
+            self._trailing_quiet_decoded = True
+
+        import mlx.core as mx
+        from parakeet_mlx.audio import get_logmel
+
+        window = self._ring[:self._ring_len]
         mel = get_logmel(mx.array(window), self.model.preprocessor_config)
         result = self.model.generate(mel)
-        offset = max(0, self.samples_seen - len(window)) / 16000
         from dataclasses import replace
         incoming = [replace(token, start=token.start + offset) for token in result[0].tokens]
         self.tokens = merge_preview_tokens(self.tokens, incoming, offset)
-        stable = "".join(token.text for token in self.tokens if token.end <= offset)
-        draft = "".join(token.text for token in self.tokens if token.end > offset)
+        stable, draft = self._split_text(offset)
         if not self.tokens:
             draft = extract_parakeet_text(result)
         self.sequence += 1
@@ -115,11 +179,16 @@ class PreviewSessions:
     def clear(self, session_id: str | None = None) -> dict[str, Any]:
         if session_id is None or session_id == self.session_id:
             self.model = None
-            self.audio.clear()
+            self._ring = None
+            self._ring_len = 0
             self.samples_seen = 0
             self.tokens = []
             self.session_id = None
             self.sequence = 0
+            self._committed_count = 0
+            self._committed_text = ""
+            self._heard_speech = False
+            self._trailing_quiet_decoded = False
             release_gpu_cache()
         return {"success": True}
 

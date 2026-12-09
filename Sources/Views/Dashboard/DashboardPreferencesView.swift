@@ -93,6 +93,9 @@ internal struct DashboardPreferencesView: View {
                     }
                 }
                 .pickerStyle(.menu)
+                .onChange(of: selectedModelRaw) { _, newValue in
+                    NotificationCenter.default.post(name: .speechModelChanged, object: newValue)
+                }
 
                 LabeledContent("Status") {
                     HStack(spacing: 6) {

@@ -57,30 +57,37 @@ def decode_audio(source: Path, target: Path, cancelled: threading.Event):
         raise AudioError("Cannot decode audio; use wav, mp3, m4a/aac, flac, ogg/opus, or webm") from exc
 
 
-def audio_chunks(path):
-    """20–25 s windows, cut at quiet 40 ms frames; otherwise overlap 0.5 s."""
+def audio_chunks(path, *, start_offset: int = 0, total_samples: int | None = None):
+    """20–25 s windows, cut at quiet 40 ms frames; otherwise overlap 1.0 s."""
     import numpy as np
-    total = path.stat().st_size // 4
+    file_samples = max(0, (path.stat().st_size - start_offset) // 4)
+    total = file_samples if total_samples is None else min(file_samples, total_samples)
     start = 0
     overlap = False
     with path.open("rb") as stream:
         while start < total:
-            stream.seek(start * 4)
-            samples = np.frombuffer(stream.read(25 * SAMPLE_RATE * 4), dtype="<f4")
+            remaining = total - start
+            to_read = min(25 * SAMPLE_RATE, remaining)
+            stream.seek(start_offset + start * 4)
+            samples = np.frombuffer(stream.read(to_read * 4), dtype="<f4")
             end = start + len(samples)
             next_overlap = False
-            if end < total:
+            if end < total and len(samples) > 20 * SAMPLE_RATE:
                 tail = samples[20 * SAMPLE_RATE:]
                 width = 640
-                energy = np.mean(tail[:len(tail) // width * width].reshape(-1, width) ** 2, axis=1)
-                quiet = int(np.argmin(energy))
-                if energy[quiet] < 0.0001:
-                    cut = 20 * SAMPLE_RATE + quiet * width + width // 2
-                    samples, end = samples[:cut], start + cut
-                else:
-                    next_overlap = True
+                frames = len(tail) // width
+                if frames > 0:
+                    energy = np.mean(tail[:frames * width].reshape(-1, width) ** 2, axis=1)
+                    quiet = int(np.argmin(energy))
+                    median_energy = float(np.median(energy))
+                    adaptive_quiet = energy[quiet] < 0.001 and median_energy > 0 and energy[quiet] < median_energy * 0.05
+                    if energy[quiet] < 0.0001 or adaptive_quiet:
+                        cut = 20 * SAMPLE_RATE + quiet * width + width // 2
+                        samples, end = samples[:cut], start + cut
+                    else:
+                        next_overlap = True
             yield samples, overlap
-            start = end - (SAMPLE_RATE // 2 if next_overlap else 0)
+            start = end - (SAMPLE_RATE if next_overlap else 0)
             overlap = next_overlap
 
 
