@@ -10,6 +10,8 @@ internal extension ContentView {
         originalFinalText = ""
         editableTranscript = ""
         isEditingTranscript = false
+        isCardHovered = false
+        copiedMouseAnchor = nil
         dictionarySuggestion = nil
         dictionarySavedBanner = nil
         dismissStartedAt = nil
@@ -22,6 +24,7 @@ internal extension ContentView {
             audioRecorder.cancelRecording()
             NotificationCenter.default.post(name: .recordingStopped, object: nil)
         }
+        streamingPreview.resetDisplay()
         isProcessing = false
         transcriptionStartTime = nil
         showSuccess = false
@@ -43,16 +46,13 @@ internal extension ContentView {
         )
         let screen = display?.frame ?? window.frame
         let frame = RecorderWindowGeometry.centered(size: size, on: screen)
-        if window.frame != frame {
-            if window.isVisible {
-                NSAnimationContext.runAnimationGroup { ctx in
-                    ctx.duration = 0.16
-                    ctx.timingFunction = CAMediaTimingFunction(name: .easeOut)
-                    window.animator().setFrame(frame, display: true)
-                }
-            } else {
-                window.setFrame(frame, display: true)
-            }
+        // Synchronous setFrame keeps NSHostingView and NSWindow bounds in lockstep
+        // without corner clipping or animation bounce during live text updates.
+        if abs(window.frame.origin.x - frame.origin.x) > 0.5
+            || abs(window.frame.origin.y - frame.origin.y) > 0.5
+            || abs(window.frame.size.width - frame.size.width) > 0.5
+            || abs(window.frame.size.height - frame.size.height) > 0.5 {
+            window.setFrame(frame, display: true)
         }
     }
 

@@ -37,7 +37,16 @@ internal extension ContentView {
             return
         }
         NotificationCenter.default.post(name: .recordingStopped, object: nil)
-        processAudio(audioURL, duration: audioRecorder.lastRecordingDuration)
+        let duration = audioRecorder.lastRecordingDuration
+        // Accidental taps on Right ⌘ (< 0.28 s) or quick modifier chords should dismiss
+        // quietly rather than popping up a blocking modal "no audio data" alert.
+        if let duration, duration < 0.28 {
+            try? FileManager.default.removeItem(at: audioURL)
+            streamingPreview.resetDisplay()
+            dismissRecorder()
+            return
+        }
+        processAudio(audioURL, duration: duration)
     }
 
     func transcribeExternalAudioFile(_ audioURL: URL) {
@@ -84,6 +93,16 @@ internal extension ContentView {
                 try Task.checkCancellation()
                 guard activeTranscriptionID == requestID else { return }
 
+                // If the user held the key in silence without speaking, dismiss quietly
+                // without wiping their existing clipboard or saving a blank history entry.
+                if rawText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                    isProcessing = false
+                    transcriptionStartTime = nil
+                    streamingPreview.resetDisplay()
+                    hideRecordingWindow()
+                    return
+                }
+
                 let dictResult = CustomDictionaryStore.shared.apply(to: rawText)
                 let text = dictResult.text
                 lastDictionaryHitCount = dictResult.appliedCount
@@ -111,10 +130,12 @@ internal extension ContentView {
                 transcriptionStartTime = nil
             } catch {
                 guard activeTranscriptionID == requestID else { return }
-                errorMessage = error.localizedDescription
-                showError = true
                 isProcessing = false
                 transcriptionStartTime = nil
+                streamingPreview.resetDisplay()
+                hideRecordingWindow()
+                errorMessage = error.localizedDescription
+                showError = true
             }
         }
     }
@@ -135,6 +156,10 @@ internal extension ContentView {
         isEditingTranscript = false
         dictionarySuggestion = nil
         dictionarySavedBanner = nil
+        // Reset hover latch so a stationary cursor that happened to rest near screen center
+        // never traps the Copied confirmation open; moving the mouse > 6 pt pauses it.
+        isCardHovered = false
+        copiedMouseAnchor = NSEvent.mouseLocation
         showSuccess = true
         updateRecordingWindowSize()
         // A brief confirmation never takes keyboard focus or sends a paste event.
@@ -142,11 +167,7 @@ internal extension ContentView {
         let fullDuration = TranscriptPresentation.duration(for: text)
         dismissDuration = fullDuration
         remainingDismissDuration = fullDuration
-        if !isCardHovered {
-            scheduleAutoDismiss(after: fullDuration, requestID: requestID)
-        } else {
-            dismissStartedAt = nil
-        }
+        scheduleAutoDismiss(after: fullDuration, requestID: requestID)
     }
 
     func scheduleAutoDismiss(after duration: TimeInterval, requestID: UUID?) {
@@ -165,9 +186,21 @@ internal extension ContentView {
     }
 
     func handleHoverChanged(_ hovering: Bool) {
-        isCardHovered = hovering
-        guard finalText != nil, !isEditingTranscript, !audioRecorder.isRecording, !isProcessing else { return }
+        guard finalText != nil, !isEditingTranscript, !audioRecorder.isRecording, !isProcessing else {
+            if !hovering { isCardHovered = false }
+            return
+        }
         if hovering {
+            // Ignore passive hover if the mouse has not moved since Copied appeared.
+            if let anchor = copiedMouseAnchor {
+                let nowLoc = NSEvent.mouseLocation
+                if hypot(nowLoc.x - anchor.x, nowLoc.y - anchor.y) < 6 {
+                    return
+                }
+            }
+            guard !isCardHovered else { return }
+            isCardHovered = true
+            copiedMouseAnchor = nil
             if let started = dismissStartedAt {
                 let elapsed = Date().timeIntervalSince(started)
                 remainingDismissDuration = max(1.4, remainingDismissDuration - elapsed)
@@ -176,6 +209,8 @@ internal extension ContentView {
             completionTask = nil
             dismissStartedAt = nil
         } else {
+            guard isCardHovered else { return }
+            isCardHovered = false
             let resumeTime = max(1.4, remainingDismissDuration)
             remainingDismissDuration = resumeTime
             dismissDuration = max(dismissDuration, resumeTime)

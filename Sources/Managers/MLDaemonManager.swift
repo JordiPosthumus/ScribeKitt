@@ -241,7 +241,7 @@ internal actor MLDaemonManager {
         }
 
         guard let pendingRequest = pending.removeValue(forKey: id) else {
-            logger.error("No pending request for id \(id, privacy: .public)")
+            logger.debug("Ignoring reply for cancelled request id \(id, privacy: .public)")
             return
         }
 

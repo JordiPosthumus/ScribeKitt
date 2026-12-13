@@ -106,6 +106,13 @@ internal final class StreamingPreviewCoordinator: ObservableObject {
         if let id { Task { [daemon] in await daemon.endPreview(sessionID: id) } }
     }
 
+    func resetDisplay() {
+        stableText = ""
+        draftText = ""
+        problem = nil
+        isPreparing = false
+    }
+
     private func receive(_ data: Data, sessionID id: UUID) {
         guard sessionID == id else { return }
         // Preview lag must not create an unbounded queue or delay the complete final recording.

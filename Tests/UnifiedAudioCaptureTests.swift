@@ -59,4 +59,41 @@ final class UnifiedAudioCaptureTests: XCTestCase {
         XCTAssertGreaterThan(highSnap.highBand, highSnap.lowBand + 0.3)
         XCTAssertEqual(highSnap.waveform.count, 32)
     }
+
+    func testConverterHandlesBluetoothHFPAndMultiChannelInterfaces() throws {
+        // 16 kHz mono (Bluetooth HFP narrowband passthrough), 24 kHz mono (Bluetooth HFP wideband),
+        // and 4-channel / 8-channel 48 kHz audio interfaces.
+        let configs: [(Double, AVAudioChannelCount)] = [
+            (16_000, 1),
+            (24_000, 1),
+            (24_000, 2),
+            (48_000, 4),
+            (48_000, 8)
+        ]
+
+        for (rate, channels) in configs {
+            let format: AVAudioFormat
+            if channels <= 2 {
+                format = try XCTUnwrap(AVAudioFormat(commonFormat: .pcmFormatFloat32, sampleRate: rate, channels: channels, interleaved: false))
+            } else {
+                let layout = try XCTUnwrap(AVAudioChannelLayout(layoutTag: kAudioChannelLayoutTag_DiscreteInOrder | UInt32(channels)))
+                format = AVAudioFormat(commonFormat: .pcmFormatFloat32, sampleRate: rate, interleaved: false, channelLayout: layout)
+            }
+            let converter = try PreviewPCMConverter(inputFormat: format)
+            let frames = Int(rate * 0.25)
+            let buffer = try XCTUnwrap(AVAudioPCMBuffer(pcmFormat: format, frameCapacity: AVAudioFrameCount(frames)))
+            buffer.frameLength = AVAudioFrameCount(frames)
+            for ch in 0..<Int(channels) {
+                for idx in 0..<frames {
+                    buffer.floatChannelData![ch][idx] = Float(sin(Double(idx) * 2 * .pi * 440.0 / rate) * 0.3)
+                }
+            }
+            let data = try converter.convert(buffer)
+            let samples = data.withUnsafeBytes { Array($0.bindMemory(to: Float.self)) }
+            XCTAssertEqual(Double(samples.count), 4_000, accuracy: 80, "Expected ~0.25 s at 16 kHz for \(rate) Hz / \(channels) ch")
+            XCTAssertTrue(samples.allSatisfy(\.isFinite))
+            let rms = sqrt(samples.reduce(0.0) { $0 + Double($1 * $1) } / Double(samples.count))
+            XCTAssertGreaterThan(rms, 0.15, "Non-silent signal expected for \(rate) Hz / \(channels) ch")
+        }
+    }
 }

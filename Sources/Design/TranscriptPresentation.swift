@@ -6,7 +6,7 @@ internal enum TranscriptPresentation {
     static let liveHeight: CGFloat = 260
     static let editingMinHeight: CGFloat = 296
     static let defaultAvailableSize = CGSize(width: 1440, height: 1000)
-    static let sideWidth: CGFloat = 186
+    static let sideWidth: CGFloat = 196
     static let chromeHeight: CGFloat = 86
 
     struct Layout {

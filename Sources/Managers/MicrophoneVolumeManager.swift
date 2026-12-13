@@ -16,6 +16,52 @@ internal class MicrophoneVolumeManager {
     private init() {}
     
     // MARK: - Public Interface
+
+    /// Synchronously boost microphone volume before starting AVAudioEngine so CoreAudio
+    /// input properties are settled prior to attaching a hardware tap.
+    @discardableResult
+    func boostMicrophoneVolumeSync() -> Bool {
+        guard !isVolumeBoosted else { return true }
+        var deviceID: AudioDeviceID = 0
+        var size = UInt32(MemoryLayout<AudioDeviceID>.size)
+        var devAddr = AudioObjectPropertyAddress(
+            mSelector: kAudioHardwarePropertyDefaultInputDevice,
+            mScope: kAudioObjectPropertyScopeGlobal,
+            mElement: kAudioObjectPropertyElementMain
+        )
+        guard AudioObjectGetPropertyData(
+            AudioObjectID(kAudioObjectSystemObject),
+            &devAddr, 0, nil, &size, &deviceID
+        ) == noErr, deviceID != 0 else {
+            return false
+        }
+
+        var currentVolume: Float32 = 0
+        var volSize = UInt32(MemoryLayout<Float32>.size)
+        var volAddr = AudioObjectPropertyAddress(
+            mSelector: kAudioDevicePropertyVolumeScalar,
+            mScope: kAudioDevicePropertyScopeInput,
+            mElement: kAudioObjectPropertyElementMain
+        )
+        guard AudioObjectHasProperty(deviceID, &volAddr),
+              AudioObjectGetPropertyData(deviceID, &volAddr, 0, nil, &volSize, &currentVolume) == noErr else {
+            return false
+        }
+
+        let targetVolume: Float32 = max(currentVolume, 0.92)
+        guard targetVolume > currentVolume else { return true }
+        var newVol = targetVolume
+        let setStatus = AudioObjectSetPropertyData(
+            deviceID, &volAddr, 0, nil, UInt32(MemoryLayout<Float32>.size), &newVol
+        )
+        if setStatus == noErr {
+            originalVolume = currentVolume
+            audioDeviceID = deviceID
+            isVolumeBoosted = true
+            return true
+        }
+        return false
+    }
     
     /// Temporarily boost microphone volume to maximum (100%)
     func boostMicrophoneVolume() async -> Bool {

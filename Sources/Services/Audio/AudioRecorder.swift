@@ -113,11 +113,11 @@ internal class AudioRecorder: NSObject, ObservableObject {
             return false
         }
 
-        // Boost microphone volume if enabled
-        if UserDefaults.standard.autoBoostMicrophoneVolume {
-            Task {
-                await volumeManager.boostMicrophoneVolume()
-            }
+        // Boost microphone volume synchronously BEFORE starting AVAudioEngine so we never
+        // mutate CoreAudio device properties 10 ms after engine.start() (which can trigger
+        // an unnecessary AVAudioEngineConfigurationChange).
+        if UserDefaults.standard.autoBoostMicrophoneVolume && !AppEnvironment.isRunningTests {
+            volumeManager.boostMicrophoneVolumeSync()
         }
 
         let tempPath = FileManager.default.temporaryDirectory
@@ -147,6 +147,11 @@ internal class AudioRecorder: NSObject, ObservableObject {
                         guard let previewID else { return }
                         Task { @MainActor in
                             previewCoordinator?.failExternal(sessionID: previewID, reason: "Audio preview unavailable")
+                        }
+                    },
+                    onCaptureFailure: { @Sendable [weak self] in
+                        Task { @MainActor [weak self] in
+                            self?.failoverFromUnifiedToAVAudioRecorder()
                         }
                     }
                 )
@@ -325,6 +330,38 @@ internal class AudioRecorder: NSObject, ObservableObject {
         
         let clampedLevel = max(minDb, min(maxDb, level))
         return (clampedLevel - minDb) / (maxDb - minDb)
+    }
+
+    /// Hot-swaps an in-progress session to AVAudioRecorder if AVAudioEngine fails all recovery retries
+    /// during a hardware/Bluetooth route change, so the user's speech is still captured.
+    private func failoverFromUnifiedToAVAudioRecorder() {
+        guard isRecording, isUnifiedCaptureActive else { return }
+        Logger.audioRecorder.warning("Hot-swapping active session from AVAudioEngine to AVAudioRecorder fallback")
+        isUnifiedCaptureActive = false
+        _ = unifiedCapture.stop(discardFile: true)
+        streamingPreview.stop()
+
+        let tempPath = FileManager.default.temporaryDirectory
+        let timestamp = dateProvider().timeIntervalSince1970
+        let fallbackURL = tempPath.appendingPathComponent("recording_\(timestamp).m4a")
+        let settings: [String: Any] = [
+            AVFormatIDKey: Int(kAudioFormatMPEG4AAC),
+            AVSampleRateKey: 44100,
+            AVNumberOfChannelsKey: 1,
+            AVEncoderAudioQualityKey: AVAudioQuality.high.rawValue
+        ]
+        do {
+            let fallbackRecorder = try recorderFactory(fallbackURL, settings)
+            fallbackRecorder.delegate = self
+            fallbackRecorder.isMeteringEnabled = true
+            if fallbackRecorder.record() {
+                audioRecorder = fallbackRecorder
+                recordingURL = fallbackURL
+                startLevelMonitoring()
+            }
+        } catch {
+            Logger.audioRecorder.error("Failover AVAudioRecorder could not start: \(error.localizedDescription)")
+        }
     }
 }
 

@@ -113,8 +113,13 @@ internal struct FloatingRecorderView: View {
         .overlay { chassisBezel }
         .clipShape(RoundedRectangle(cornerRadius: 22, style: .continuous))
         .environment(\.colorScheme, .dark)
-        .onHover { hovering in
-            onHoverChanged?(hovering)
+        .onContinuousHover { phase in
+            switch phase {
+            case .active:
+                onHoverChanged?(true)
+            case .ended:
+                onHoverChanged?(false)
+            }
         }
         .onChange(of: finalText) { _, text in
             refreshLayout()
@@ -625,23 +630,24 @@ private struct KITTVoicePanel: View {
     private let amber = Color(red: 1.0, green: 0.67, blue: 0.24)
     private let crimson = Color(red: 1.0, green: 0.14, blue: 0.18)
     private let emerald = Color(red: 0.24, green: 0.88, blue: 0.56)
+    private let electricCyan = Color(red: 0.34, green: 0.93, blue: 1.0)
 
     var body: some View {
-        VStack(spacing: 9) {
-            HStack(alignment: .center, spacing: 6) {
-                VStack(spacing: 8) {
+        VStack(spacing: 8) {
+            HStack(alignment: .center, spacing: 5) {
+                VStack(spacing: 7) {
                     legend("MIC", color: amber, lit: active)
-                    legend("LIVE", color: crimson, lit: streaming && active)
+                    legend("LIVE", color: electricCyan, lit: streaming && active)
                     legend("DICT", color: amber, lit: dictionaryHitCount > 0)
-                    legend("LOCAL", color: amber, lit: true, subdued: true)
+                    legend("LOC", color: amber, lit: true, subdued: true)
                 }
 
                 voiceCavity
-                    .frame(width: 72, height: 136)
+                    .frame(width: 96, height: 138)
 
-                VStack(spacing: 8) {
+                VStack(spacing: 7) {
                     timerLegend
-                    legend("\(wordCount) W", color: amber, lit: wordCount > 0)
+                    legend("\(wordCount)W", color: amber, lit: wordCount > 0)
                     legend("SCAN", color: crimson, lit: processing)
                     legend("COPY", color: emerald, lit: complete)
                 }
@@ -650,12 +656,12 @@ private struct KITTVoicePanel: View {
             nameplate
         }
         .padding(.vertical, 9)
-        .padding(.horizontal, 8)
+        .padding(.horizontal, 7)
         .background(
             RoundedRectangle(cornerRadius: 13, style: .continuous)
                 .fill(
                     LinearGradient(
-                        colors: [Color(red: 0.024, green: 0.025, blue: 0.032), Color(red: 0.012, green: 0.013, blue: 0.018)],
+                        colors: [Color(red: 0.022, green: 0.024, blue: 0.032), Color(red: 0.010, green: 0.011, blue: 0.016)],
                         startPoint: .top,
                         endPoint: .bottom
                     )
@@ -720,48 +726,54 @@ private struct KITTVoicePanel: View {
                 Text("0:00").monospacedDigit()
             }
         }
-        .font(.system(size: 8, weight: .heavy, design: .monospaced))
-        .foregroundStyle(lit ? Color.black.opacity(0.92) : amber.opacity(0.36))
-        .frame(width: 44, height: 18)
-        .background(amber.opacity(lit ? 0.86 : 0.06), in: RoundedRectangle(cornerRadius: 4, style: .continuous))
+        .font(.system(size: 8, weight: .bold, design: .monospaced))
+        .foregroundStyle(lit ? amber.opacity(0.96) : amber.opacity(0.24))
+        .frame(width: 38, height: 18)
+        .background(amber.opacity(lit ? 0.15 : 0.035), in: RoundedRectangle(cornerRadius: 4, style: .continuous))
         .overlay(
             RoundedRectangle(cornerRadius: 4, style: .continuous)
-                .stroke(amber.opacity(lit ? 0.35 : 0.11), lineWidth: 0.6)
+                .stroke(amber.opacity(lit ? 0.45 : 0.08), lineWidth: 0.7)
         )
-        .shadow(color: lit ? amber.opacity(0.28) : .clear, radius: 4, y: 0)
         .accessibilityLabel(showLive ? "Elapsed recording time" : "Recording duration")
     }
 
     private var nameplate: some View {
-        let color: Color = editing ? amber : complete ? emerald : processing ? amber : crimson
+        let color: Color = editing ? amber : complete ? emerald : processing ? amber : active ? electricCyan : crimson
         let label: String = editing ? "EDIT MODE" : complete ? "COPIED · ⌘V" : processing ? "SCANNING" : active ? "VOICE ACTIVE" : "STANDBY"
         return Text(label)
-            .font(.system(size: 8.5, weight: .heavy, design: .monospaced))
-            .tracking(1.3)
-            .foregroundStyle(color.opacity(0.92))
+            .font(.system(size: 8, weight: .heavy, design: .monospaced))
+            .tracking(1.4)
+            .foregroundStyle(color.opacity(0.90))
             .frame(maxWidth: .infinity)
-            .frame(height: 19)
-            .background(color.opacity(0.10), in: RoundedRectangle(cornerRadius: 4, style: .continuous))
+            .frame(height: 18)
+            .background(color.opacity(0.08), in: RoundedRectangle(cornerRadius: 4, style: .continuous))
             .overlay(
                 RoundedRectangle(cornerRadius: 4, style: .continuous)
-                    .stroke(color.opacity(0.26), lineWidth: 0.75)
+                    .stroke(color.opacity(0.24), lineWidth: 0.7)
             )
     }
 
     private func legend(_ text: String, color: Color, lit: Bool, subdued: Bool = false) -> some View {
-        let bgOpacity: Double = lit ? (subdued ? 0.14 : 0.86) : 0.06
-        let fgColor: Color = lit ? (subdued ? color.opacity(0.76) : Color.black.opacity(0.92)) : color.opacity(0.34)
-        return Text(text)
-            .font(.system(size: 7.5, weight: .heavy, design: .monospaced))
-            .tracking(0.4)
-            .foregroundStyle(fgColor)
-            .frame(width: 44, height: 18)
-            .background(color.opacity(bgOpacity), in: RoundedRectangle(cornerRadius: 4, style: .continuous))
-            .overlay(
-                RoundedRectangle(cornerRadius: 4, style: .continuous)
-                    .stroke(color.opacity(lit ? (subdued ? 0.24 : 0.35) : 0.10), lineWidth: 0.6)
-            )
-            .shadow(color: lit && !subdued ? color.opacity(0.30) : .clear, radius: 4, y: 0)
+        let bgOpacity: Double = lit ? (subdued ? 0.06 : 0.15) : 0.03
+        let strokeOpacity: Double = lit ? (subdued ? 0.18 : 0.48) : 0.08
+        let fgColor: Color = lit ? (subdued ? color.opacity(0.55) : color.opacity(0.96)) : color.opacity(0.22)
+        return HStack(spacing: 3) {
+            Circle()
+                .fill(lit ? color.opacity(subdued ? 0.50 : 1.0) : color.opacity(0.14))
+                .frame(width: 3.5, height: 3.5)
+                .shadow(color: lit && !subdued ? color.opacity(0.8) : .clear, radius: 2.5)
+            Text(text)
+                .font(.system(size: 7.2, weight: .bold, design: .monospaced))
+                .lineLimit(1)
+                .minimumScaleFactor(0.8)
+        }
+        .foregroundStyle(fgColor)
+        .frame(width: 38, height: 18)
+        .background(color.opacity(bgOpacity), in: RoundedRectangle(cornerRadius: 4, style: .continuous))
+        .overlay(
+            RoundedRectangle(cornerRadius: 4, style: .continuous)
+                .stroke(color.opacity(strokeOpacity), lineWidth: 0.7)
+        )
     }
 
     private static func formatDuration(_ seconds: TimeInterval) -> String {
@@ -902,135 +914,213 @@ internal struct RetroKITTVoiceWave: View {
             Path(rect),
             with: .linearGradient(
                 Gradient(colors: [
-                    Color(red: 0.015, green: 0.014, blue: 0.020),
-                    Color(red: 0.030, green: 0.014, blue: 0.018),
-                    Color(red: 0.012, green: 0.012, blue: 0.016)
+                    Color(red: 0.012, green: 0.013, blue: 0.020),
+                    Color(red: 0.022, green: 0.016, blue: 0.026),
+                    Color(red: 0.010, green: 0.011, blue: 0.018)
                 ]),
                 startPoint: CGPoint(x: size.width * 0.5, y: 0),
                 endPoint: CGPoint(x: size.width * 0.5, y: size.height)
             )
         )
 
-        // Subtle side calibration rails
-        let railColor = (complete ? Color(red: 0.24, green: 0.88, blue: 0.56) : Color(red: 1.0, green: 0.14, blue: 0.18))
+        // Subtle center horizon reference line & side calibration ticks
+        let midY = size.height * 0.5
+        let horizonColor = Color.white.opacity(0.05)
+        context.fill(Path(CGRect(x: 6, y: midY - 0.35, width: size.width - 12, height: 0.7)), with: .color(horizonColor))
+
+        let railColor = (complete ? Color(red: 0.24, green: 0.88, blue: 0.56) : Color(red: 0.34, green: 0.93, blue: 1.0))
             .opacity(0.16)
-        for x in [3.5, size.width - 4.5] {
-            context.fill(Path(CGRect(x: x, y: 6, width: 1, height: size.height - 12)), with: .color(railColor))
+        for x in [3.0, size.width - 4.0] {
+            context.fill(Path(CGRect(x: x, y: 7, width: 0.8, height: size.height - 14)), with: .color(railColor))
             for step in 0...6 {
-                let y = 10 + (size.height - 20) * (Double(step) / 6.0)
-                let tickX = x < size.width * 0.5 ? x + 1 : x - 2.5
-                context.fill(Path(CGRect(x: tickX, y: y, width: 2.5, height: 0.8)), with: .color(railColor))
+                let y = 11 + (size.height - 22) * (Double(step) / 6.0)
+                let tickX = x < size.width * 0.5 ? x + 0.8 : x - 2.4
+                context.fill(Path(CGRect(x: tickX, y: y, width: 2.4, height: 0.7)), with: .color(railColor))
             }
         }
     }
 
     private func drawHarmonicWave(in context: inout GraphicsContext, size: CGSize, time: TimeInterval, bands: [Double]) {
         let midY = size.height * 0.5
-        let crimson = Color(red: 1.0, green: 0.14, blue: 0.18)
-        let amber = Color(red: 1.0, green: 0.68, blue: 0.26)
+        let electricCyan = Color(red: 0.28, green: 0.94, blue: 1.0)
+        let deepCyan = Color(red: 0.10, green: 0.68, blue: 0.98)
+        let solarAmber = Color(red: 1.0, green: 0.74, blue: 0.28)
+        let hotWhite = Color(red: 0.96, green: 0.99, blue: 1.0)
+        let crimson = Color(red: 1.0, green: 0.16, blue: 0.22)
         let emerald = Color(red: 0.24, green: 0.88, blue: 0.56)
 
         if complete {
-            // Calm emerald baseline confirmation trace
             var line = Path()
-            line.move(to: CGPoint(x: 6, y: midY))
-            line.addLine(to: CGPoint(x: size.width - 6, y: midY))
-            context.stroke(line, with: .color(emerald.opacity(0.22)), lineWidth: 4)
-            context.stroke(line, with: .color(emerald.opacity(0.75)), lineWidth: 1.2)
+            line.move(to: CGPoint(x: 7, y: midY))
+            line.addLine(to: CGPoint(x: size.width - 7, y: midY))
+            context.stroke(line, with: .color(emerald.opacity(0.26)), lineWidth: 5)
+            context.stroke(line, with: .color(emerald.opacity(0.90)), lineWidth: 1.4)
             return
         }
 
         if processing {
-            // Sweeping Larson scanner light beam across the center horizon
+            // Sweeping Larson scanner light beam + crisp vector phosphor trace
             let sweep = (sin(time * 4.6) + 1.0) * 0.5
-            let beamX = 8 + sweep * (size.width - 16)
-            let beamRect = CGRect(x: 4, y: midY - 18, width: size.width - 8, height: 36)
+            let beamX = 10 + sweep * (size.width - 20)
+            let beamRect = CGRect(x: 4, y: midY - 24, width: size.width - 8, height: 48)
             context.fill(
                 Path(beamRect),
                 with: .radialGradient(
-                    Gradient(colors: [amber.opacity(0.32), crimson.opacity(0.18), .clear]),
+                    Gradient(colors: [electricCyan.opacity(0.32), crimson.opacity(0.16), .clear]),
                     center: CGPoint(x: beamX, y: midY),
                     startRadius: 1,
-                    endRadius: 34
+                    endRadius: 40
                 )
             )
             var scanLine = Path()
-            let count = 28
-            for i in 0..<count {
-                let u = Double(i) / Double(count - 1)
+            let points = 72
+            for i in 0..<points {
+                let u = Double(i) / Double(points - 1)
                 let x = 6 + u * (size.width - 12)
                 let dist = abs(u - sweep)
-                let bell = exp(-dist * dist * 24.0)
-                let y = midY + sin(u * .pi * 8 - time * 12) * 10.0 * bell
+                let bell = exp(-dist * dist * 26.0)
+                let y = midY + sin(u * .pi * 10 - time * 13) * 12.0 * bell
                 if i == 0 { scanLine.move(to: CGPoint(x: x, y: y)) }
                 else { scanLine.addLine(to: CGPoint(x: x, y: y)) }
             }
-            context.stroke(scanLine, with: .color(crimson.opacity(0.30)), lineWidth: 4)
-            context.stroke(scanLine, with: .color(amber.opacity(0.88)), lineWidth: 1.3)
+            context.stroke(scanLine, with: .color(electricCyan.opacity(0.32)), lineWidth: 4.5)
+            context.stroke(scanLine, with: .color(hotWhite.opacity(0.92)), lineWidth: 1.4)
             return
         }
 
         guard active else { return }
 
-        let energy = max(bands[0], max(bands[1], bands[2]))
-        let samples = waveform.isEmpty ? Array(repeating: Float(0), count: 32) : waveform
-        let count = samples.count
-        let amplitude = size.height * 0.34
-        let breath = reduceMotion ? 0.0 : sin(time * 3.1) * 1.4
+        let low = bands[0]
+        let mid = bands[1]
+        let high = bands[2]
+        let energy = max(low, max(mid, high))
 
-        func makeWavePath(phaseShift: Double, scale: Double) -> Path {
+        // Soft dark horizon contrast veil right behind the wave so it pops cleanly over the ruby bars
+        let veilHeight = 26.0 + energy * 24.0
+        let veilRect = CGRect(x: 0, y: midY - veilHeight * 0.5, width: size.width, height: veilHeight)
+        context.fill(
+            Path(veilRect),
+            with: .linearGradient(
+                Gradient(colors: [.clear, .black.opacity(0.42), .clear]),
+                startPoint: CGPoint(x: size.width * 0.5, y: veilRect.minY),
+                endPoint: CGPoint(x: size.width * 0.5, y: veilRect.maxY)
+            )
+        )
+
+        // Smooth 3-tap low-pass filtered waveform so spikes become liquid analog curves
+        let rawSamples = waveform.isEmpty ? Array(repeating: Float(0), count: 32) : waveform
+        let sampleCount = rawSamples.count
+        var smoothed = Array(repeating: 0.0, count: sampleCount)
+        for i in 0..<sampleCount {
+            let prev = Double(rawSamples[max(0, i - 1)])
+            let curr = Double(rawSamples[i])
+            let next = Double(rawSamples[min(sampleCount - 1, i + 1)])
+            smoothed[i] = prev * 0.25 + curr * 0.50 + next * 0.25
+        }
+
+        func sampleWaveform(at u: Double) -> Double {
+            guard sampleCount > 1 else { return 0 }
+            let pos = min(Double(sampleCount - 1), max(0, u * Double(sampleCount - 1)))
+            let idx0 = Int(floor(pos))
+            let idx1 = min(sampleCount - 1, idx0 + 1)
+            let frac = pos - Double(idx0)
+            let smoothFrac = frac * frac * (3 - 2 * frac) // Hermite smoothstep
+            return smoothed[idx0] * (1 - smoothFrac) + smoothed[idx1] * smoothFrac
+        }
+
+        let resolution = 88
+        let maxAmp = size.height * 0.35
+        let phase = reduceMotion ? 0.8 : time
+
+        func buildRibbon(freq: Double, speed: Double, phaseOffset: Double, waveWeight: Double, harmonicWeight: Double, scale: Double) -> Path {
             var path = Path()
-            for i in 0..<count {
-                let u = Double(i) / Double(max(1, count - 1))
-                let x = 5 + u * (size.width - 10)
-                let window = sin(u * .pi) // tapered edges inside the bezel
-                let rawSample = Double(samples[i])
-                let harmonic = sin(u * .pi * 6.0 + time * 9.0 + phaseShift) * (0.04 + energy * 0.14)
-                let yOffset = (rawSample * 0.85 + harmonic) * amplitude * window * scale + breath * window
-                let point = CGPoint(x: x, y: midY + yOffset)
+            for i in 0..<resolution {
+                let u = Double(i) / Double(resolution - 1)
+                let x = 5.5 + u * (size.width - 11.0)
+                // Raised-sine envelope pins both ends smoothly to the center horizon
+                let envelope = pow(sin(u * .pi), 1.15)
+                let pcmVal = sampleWaveform(at: u) * waveWeight
+                let carrier = sin(u * .pi * freq - phase * speed + phaseOffset) * harmonicWeight
+                let idleShimmer = sin(u * .pi * 3.0 + phase * 2.6 + phaseOffset) * 0.028
+                let y = midY + (pcmVal + carrier + idleShimmer) * maxAmp * envelope * scale
                 if i == 0 {
-                    path.move(to: point)
+                    path.move(to: CGPoint(x: x, y: y))
                 } else {
-                    let prevU = Double(i - 1) / Double(max(1, count - 1))
-                    let prevX = 5 + prevU * (size.width - 10)
-                    let prevWindow = sin(prevU * .pi)
-                    let prevSample = Double(samples[i - 1])
-                    let prevHarmonic = sin(prevU * .pi * 6.0 + time * 9.0 + phaseShift) * (0.04 + energy * 0.14)
-                    let prevY = midY + (prevSample * 0.85 + prevHarmonic) * amplitude * prevWindow * scale + breath * prevWindow
-                    let mid = CGPoint(x: (prevX + x) * 0.5, y: (prevY + point.y) * 0.5)
-                    path.addQuadCurve(to: mid, control: CGPoint(x: prevX, y: prevY))
-                    if i == count - 1 {
-                        path.addLine(to: point)
-                    }
+                    path.addLine(to: CGPoint(x: x, y: y))
                 }
             }
             return path
         }
 
-        let primaryWave = makeWavePath(phaseShift: 0, scale: 1.0)
-        let echoWave = makeWavePath(phaseShift: 1.4, scale: -0.58)
+        // Ribbon 3 (Back): Warm solar-amber counter-harmonic driven by low/high vocal warmth
+        let amberRibbon = buildRibbon(
+            freq: 4.5,
+            speed: 5.4,
+            phaseOffset: 2.1,
+            waveWeight: 0.45,
+            harmonicWeight: 0.05 + (low * 0.16 + high * 0.12),
+            scale: -0.72
+        )
+        // Ribbon 2 (Mid): Deep electric-cyan harmonic echo driven by sibilance & consonants
+        let cyanEchoRibbon = buildRibbon(
+            freq: 6.5,
+            speed: 7.8,
+            phaseOffset: 0.9,
+            waveWeight: 0.62,
+            harmonicWeight: 0.04 + (high * 0.22 + mid * 0.10),
+            scale: 0.78
+        )
+        // Ribbon 1 (Hero): Primary voice waveform + fundamental presence
+        let primaryRibbon = buildRibbon(
+            freq: 3.5,
+            speed: 6.2,
+            phaseOffset: 0.0,
+            waveWeight: 0.92,
+            harmonicWeight: 0.04 + mid * 0.18,
+            scale: 1.0
+        )
 
-        // Secondary echo ribbon
+        // Draw warm solar-amber counter-wave
         context.stroke(
-            echoWave,
-            with: .color(crimson.opacity(0.28 + energy * 0.22)),
-            style: StrokeStyle(lineWidth: 1.1, lineCap: .round, lineJoin: .round)
+            amberRibbon,
+            with: .color(solarAmber.opacity(0.32 + energy * 0.34)),
+            style: StrokeStyle(lineWidth: 1.15, lineCap: .round, lineJoin: .round)
         )
-        // Outer phosphor glow
+
+        // Draw electric-cyan harmonic echo
         context.stroke(
-            primaryWave,
-            with: .color(crimson.opacity(0.26 + energy * 0.26)),
-            style: StrokeStyle(lineWidth: 4.5, lineCap: .round, lineJoin: .round)
+            cyanEchoRibbon,
+            with: .color(deepCyan.opacity(0.36 + energy * 0.34)),
+            style: StrokeStyle(lineWidth: 1.2, lineCap: .round, lineJoin: .round)
         )
-        // Razor-sharp incandescent core filament
+
+        // Wide outer electric-cyan phosphor bloom around the hero wave
         context.stroke(
-            primaryWave,
+            primaryRibbon,
+            with: .color(electricCyan.opacity(0.20 + energy * 0.26)),
+            style: StrokeStyle(lineWidth: 6.5, lineCap: .round, lineJoin: .round)
+        )
+        // Tight inner cyan-white halo
+        context.stroke(
+            primaryRibbon,
+            with: .color(electricCyan.opacity(0.52 + energy * 0.32)),
+            style: StrokeStyle(lineWidth: 2.8, lineCap: .round, lineJoin: .round)
+        )
+        // Razor-sharp incandescent white-cyan filament core
+        context.stroke(
+            primaryRibbon,
             with: .linearGradient(
-                Gradient(colors: [crimson.opacity(0.65), amber.opacity(0.95), crimson.opacity(0.65)]),
+                Gradient(colors: [
+                    electricCyan.opacity(0.85),
+                    hotWhite,
+                    solarAmber.opacity(0.92),
+                    hotWhite,
+                    electricCyan.opacity(0.85)
+                ]),
                 startPoint: CGPoint(x: 6, y: midY),
                 endPoint: CGPoint(x: size.width - 6, y: midY)
             ),
-            style: StrokeStyle(lineWidth: 1.35, lineCap: .round, lineJoin: .round)
+            style: StrokeStyle(lineWidth: 1.45, lineCap: .round, lineJoin: .round)
         )
     }
 
@@ -1043,15 +1133,15 @@ internal struct RetroKITTVoiceWave: View {
     ) {
         let rows = 18
         let halfRows = rows / 2
-        let colWidth = 14.0
-        let gap = 5.5
+        let colWidth = 18.0
+        let gap = 7.0
         let totalWidth = colWidth * 3 + gap * 2
         let originX = (size.width - totalWidth) * 0.5
-        let crimson = Color(red: 1.0, green: 0.08, blue: 0.11)
-        let hotCore = Color(red: 1.0, green: 0.52, blue: 0.22)
-        let deepRuby = Color(red: 0.68, green: 0.02, blue: 0.06)
+        let crimson = Color(red: 1.0, green: 0.10, blue: 0.16)
+        let rubyEdge = Color(red: 1.0, green: 0.28, blue: 0.30)
+        let deepRuby = Color(red: 0.58, green: 0.02, blue: 0.08)
 
-        let idleBreath = active && !processing ? (0.08 + (reduceMotion ? 0 : (sin(time * 3.4) + 1.0) * 0.04)) : 0.0
+        let idleBreath = active && !processing ? (0.10 + (reduceMotion ? 0 : (sin(time * 3.2) + 1.0) * 0.04)) : 0.0
 
         for col in 0..<3 {
             let colHeight = size.height * (col == 1 ? 0.90 : 0.78)
@@ -1064,19 +1154,19 @@ internal struct RetroKITTVoiceWave: View {
             let litPairs = (active || processing) ? Int((strength * Double(halfRows)).rounded()) : 0
             let peakPairs = active ? Int((pow(min(1, max(0, peaks[col])), 0.92) * Double(halfRows)).rounded()) : 0
 
-            // Column phosphor bloom onto dark acrylic
+            // Soft crimson ambient column backlight
             if litPairs > 0 {
-                let glowHeight = max(24, Double(litPairs * 2) * pitch + 24)
+                let glowHeight = max(26, Double(litPairs * 2) * pitch + 26)
                 let glowRect = CGRect(
-                    x: x - 11,
+                    x: x - 10,
                     y: (size.height - glowHeight) * 0.5,
-                    width: colWidth + 22,
+                    width: colWidth + 20,
                     height: glowHeight
                 )
                 context.fill(
                     Path(ellipseIn: glowRect),
                     with: .radialGradient(
-                        Gradient(colors: [crimson.opacity(0.24 * strength), .clear]),
+                        Gradient(colors: [crimson.opacity(0.14 * strength), .clear]),
                         center: CGPoint(x: x + colWidth * 0.5, y: size.height * 0.5),
                         startRadius: 1,
                         endRadius: glowHeight * 0.55
@@ -1087,40 +1177,42 @@ internal struct RetroKITTVoiceWave: View {
             let centerRow = Double(rows - 1) * 0.5
             for row in 0..<rows {
                 let distFromCenter = abs(Double(row) - centerRow)
-                let pairIndex = Int(floor(distFromCenter)) + 1 // 1 (innermost) ... halfRows (outermost)
+                let pairIndex = Int(floor(distFromCenter)) + 1
                 let isLit = pairIndex <= litPairs
                 let isPeakCap = !isLit && peakPairs > 1 && pairIndex == peakPairs
 
                 let segRect = CGRect(
                     x: x,
-                    y: topY + Double(row) * pitch + 0.7,
+                    y: topY + Double(row) * pitch + 0.75,
                     width: colWidth,
-                    height: max(1.5, pitch - 1.7)
+                    height: max(1.5, pitch - 1.8)
                 )
-                let path = Path(roundedRect: segRect, cornerRadius: 0.9)
+                let path = Path(roundedRect: segRect, cornerRadius: 1.1)
 
                 if isLit {
-                    // Inner segments burn hotter (crimson -> warm orange-amber at strong speech)
-                    let centerHeat = max(0, 1.0 - Double(pairIndex - 1) / Double(halfRows))
-                    let topColor = (centerHeat * strength > 0.45) ? hotCore : Color(red: 1.0, green: 0.28, blue: 0.22)
+                    // Translucent smoked-ruby glass segments (~24–40% opacity) with a subtle glowing rim
+                    // so KITT's iconic 3-bar silhouette stays unmistakable while letting the wave shine in front!
                     var cell = context
-                    cell.opacity = 0.80 + 0.20 * strength
+                    cell.opacity = 0.24 + 0.17 * strength
                     cell.fill(
                         path,
                         with: .linearGradient(
-                            Gradient(colors: [topColor, crimson, deepRuby]),
+                            Gradient(colors: [rubyEdge, crimson, deepRuby]),
                             startPoint: CGPoint(x: segRect.midX, y: segRect.minY),
                             endPoint: CGPoint(x: segRect.midX, y: segRect.maxY)
                         )
                     )
+                    var rim = context
+                    rim.opacity = 0.28 + 0.22 * strength
+                    rim.stroke(path, with: .color(rubyEdge), lineWidth: 0.55)
                 } else if isPeakCap {
-                    // Floating peak-hold LED segment
+                    // Subtle translucent ruby peak-hold pip
                     var cap = context
-                    cap.opacity = 0.85
-                    cap.fill(path, with: .color(hotCore))
+                    cap.opacity = 0.48
+                    cap.fill(path, with: .color(rubyEdge))
                 } else {
-                    // Unlit smoked-ruby LED cell
-                    context.fill(path, with: .color(crimson.opacity(0.065)))
+                    // Unlit dark ruby cell
+                    context.fill(path, with: .color(crimson.opacity(0.045)))
                 }
             }
         }

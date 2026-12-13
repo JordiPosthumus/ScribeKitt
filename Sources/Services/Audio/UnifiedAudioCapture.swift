@@ -111,18 +111,25 @@ internal final class Float32WAVWriter {
 /// 1. Writes lossless 16 kHz mono Float32 WAV for zero-transcode final transcription
 /// 2. Emits 0.8 s PCM chunks for live streaming preview
 /// 3. Computes 3-band spectral + waveform frames at ~45 Hz for the KITT voice display
+///
+/// Automatically self-heals when Bluetooth / CoreAudio posts `.AVAudioEngineConfigurationChange`
+/// (e.g. AirPods switching from A2DP playback to HFP bidirectional input 10 ms after start).
 @MainActor
 internal final class UnifiedAudioCapture {
     private var engine: AVAudioEngine?
     private var worker: UnifiedCaptureWorker?
     private var configurationObserver: NSObjectProtocol?
+    private var recoveryTask: Task<Void, Never>?
     private var outputURL: URL?
+    private var isCapturing = false
+    private var onFatalCaptureFailure: (() -> Void)?
 
     func start(
         outputURL: URL,
         onPreviewPCM: (@Sendable (Data) -> Void)?,
         onMeter: @escaping @Sendable (AudioMeterSnapshot) -> Void,
-        onPreviewFailure: @escaping @Sendable () -> Void
+        onPreviewFailure: @escaping @Sendable () -> Void,
+        onCaptureFailure: (@escaping @Sendable () -> Void) = {}
     ) throws {
         stop(discardFile: true)
         let engine = AVAudioEngine()
@@ -146,42 +153,111 @@ internal final class UnifiedAudioCapture {
             throw error
         }
 
-        // 1024 frames (~21 ms at 48 kHz) keeps the KITT visualizer fluid (~47 Hz)
-        // with minimal overhead.
-        input.installTap(onBus: 0, bufferSize: 1024, format: format) { buffer, _ in
-            worker.receive(buffer)
-        }
         do {
-            engine.prepare()
-            try engine.start()
-            self.engine = engine
+            try attachAndStartEngine(engine, worker: worker)
             self.worker = worker
             self.outputURL = outputURL
-            configurationObserver = NotificationCenter.default.addObserver(
-                forName: .AVAudioEngineConfigurationChange,
-                object: engine,
-                queue: nil
-            ) { _ in
-                onPreviewFailure()
-            }
+            self.isCapturing = true
+            self.onFatalCaptureFailure = onCaptureFailure
         } catch {
-            input.removeTap(onBus: 0)
             worker.cancel()
             throw error
         }
     }
 
-    @discardableResult
-    func stop(discardFile: Bool = false) -> URL? {
+    private func attachAndStartEngine(_ newEngine: AVAudioEngine, worker: UnifiedCaptureWorker) throws {
+        if let configurationObserver {
+            NotificationCenter.default.removeObserver(configurationObserver)
+            self.configurationObserver = nil
+        }
+        let input = newEngine.inputNode
+        let format = input.outputFormat(forBus: 0)
+        guard format.sampleRate > 0, format.channelCount > 0 else {
+            throw AudioLoadError.unsupportedFormat
+        }
+        // Pass format: nil so the tap follows the input node's native hardware format
+        // without forcing an internal graph converter that breaks on Bluetooth sample-rate changes.
+        input.installTap(onBus: 0, bufferSize: 1024, format: nil) { buffer, _ in
+            worker.receive(buffer)
+        }
+        do {
+            newEngine.prepare()
+            try newEngine.start()
+            self.engine = newEngine
+            self.configurationObserver = NotificationCenter.default.addObserver(
+                forName: .AVAudioEngineConfigurationChange,
+                object: newEngine,
+                queue: nil
+            ) { [weak self] _ in
+                Task { @MainActor [weak self] in
+                    self?.handleConfigurationChange()
+                }
+            }
+        } catch {
+            input.removeTap(onBus: 0)
+            throw error
+        }
+    }
+
+    private func handleConfigurationChange() {
+        guard isCapturing, let worker else { return }
+        // If CoreAudio posted a non-stopping notification and the engine is still running
+        // with a valid input format, keep recording & previewing without interruption!
+        if let current = engine, current.isRunning {
+            let fmt = current.inputNode.outputFormat(forBus: 0)
+            if fmt.sampleRate > 0 && fmt.channelCount > 0 {
+                return
+            }
+        }
+
+        Logger.audioRecorder.info("AVAudioEngine configuration changed; re-attaching microphone tap")
+        teardownCurrentEngine()
+        recoveryTask?.cancel()
+        recoveryTask = Task { @MainActor [weak self] in
+            guard let self else { return }
+            // Retry briefly while Bluetooth HFP / CoreAudio settles its new input format.
+            for attempt in 0..<10 {
+                guard !Task.isCancelled, self.isCapturing else { return }
+                if attempt > 0 {
+                    try? await Task.sleep(for: .milliseconds(55))
+                }
+                guard !Task.isCancelled, self.isCapturing else { return }
+                let freshEngine = AVAudioEngine()
+                do {
+                    try self.attachAndStartEngine(freshEngine, worker: worker)
+                    Logger.audioRecorder.info("AVAudioEngine recovered after configuration change (attempt \(attempt + 1))")
+                    return
+                } catch {
+                    Logger.audioRecorder.debug("AVAudioEngine recovery attempt \(attempt + 1) waiting: \(error.localizedDescription)")
+                }
+            }
+            guard !Task.isCancelled, self.isCapturing else { return }
+            Logger.audioRecorder.error("AVAudioEngine could not recover after configuration change")
+            self.onFatalCaptureFailure?()
+        }
+    }
+
+    private func teardownCurrentEngine() {
         if let configurationObserver {
             NotificationCenter.default.removeObserver(configurationObserver)
         }
         configurationObserver = nil
         if let engine {
-            engine.stop()
+            if engine.isRunning {
+                engine.stop()
+            }
             engine.inputNode.removeTap(onBus: 0)
         }
         engine = nil
+    }
+
+    @discardableResult
+    func stop(discardFile: Bool = false) -> URL? {
+        isCapturing = false
+        onFatalCaptureFailure = nil
+        recoveryTask?.cancel()
+        recoveryTask = nil
+        teardownCurrentEngine()
         let url = outputURL
         outputURL = nil
         if discardFile {
@@ -201,7 +277,7 @@ private final class UnifiedCaptureWorker: @unchecked Sendable {
     private let lock = NSLock()
     private var active = true
     private var previewEnabled: Bool
-    private let converter: PreviewPCMConverter
+    private var converter: PreviewPCMConverter
     private let writer: Float32WAVWriter
     private let analyzer = SpectralAnalyzer()
     private var previewPending = Data()
@@ -228,21 +304,32 @@ private final class UnifiedCaptureWorker: @unchecked Sendable {
     }
 
     func receive(_ buffer: AVAudioPCMBuffer) {
-        guard lock.withLock({ active }),
+        guard buffer.frameLength > 0,
+              lock.withLock({ active }),
               let copy = AVAudioPCMBuffer(pcmFormat: buffer.format, frameCapacity: buffer.frameLength) else {
             return
         }
         copy.frameLength = buffer.frameLength
         let source = UnsafeMutableAudioBufferListPointer(UnsafeMutablePointer(mutating: buffer.audioBufferList))
         let target = UnsafeMutableAudioBufferListPointer(copy.mutableAudioBufferList)
-        for index in source.indices {
+        let bufferCount = min(source.count, target.count)
+        guard bufferCount > 0 else { return }
+        for index in 0..<bufferCount {
             guard let from = source[index].mData, let to = target[index].mData else { return }
-            memcpy(to, from, Int(source[index].mDataByteSize))
+            let byteCount = min(Int(source[index].mDataByteSize), Int(target[index].mDataByteSize))
+            if byteCount > 0 {
+                memcpy(to, from, byteCount)
+            }
         }
         queue.async { [self] in
             guard lock.withLock({ active }) else { return }
             do {
+                // Seamlessly rebuild converter if hardware sample rate or channel count changed mid-recording.
+                if copy.format != converter.inputFormat {
+                    converter = try PreviewPCMConverter(inputFormat: copy.format)
+                }
                 let pcm = try converter.convert(copy)
+                guard !pcm.isEmpty else { return }
                 try writer.append(pcm)
 
                 // Emit spectral meter snapshot at most ~45 Hz

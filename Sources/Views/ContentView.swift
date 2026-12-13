@@ -20,6 +20,7 @@ internal struct ContentView: View {
     @State var editableTranscript = ""
     @State var isEditingTranscript = false
     @State var isCardHovered = false
+    @State var copiedMouseAnchor: CGPoint?
     @State var dismissDuration: TimeInterval = 0
     @State var dismissStartedAt: Date?
     @State var remainingDismissDuration: TimeInterval = 0
